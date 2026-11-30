@@ -1,0 +1,29 @@
+# Build artifacts
+/target
+**/*.rs.bk
+
+# Databases / data
+/data/*.db
+/data/*.db-wal
+/data/*.db-shm
+/data/*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+/sites
+/sites/**
+
+# Secrets / env
+.env
+.env.*
+!.env.example
+
+# Logs / temp
+/logs
+/tmp
+*.log
+
+# IDE
+.vscode/
+.idea/
+.DS_Store

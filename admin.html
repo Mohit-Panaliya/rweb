@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>rweb · Desk</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+:root {
+  --primary: #007BE0;
+  --primary-hover: #0069C0;
+  --primary-light: #E8F2FF;
+  --sidebar-bg: #F7F8F9;
+  --border: #E5E7EB;
+  --text: #171717;
+  --text-muted: #6C7684;
+  --bg: #F5F7FA;
+}
+* { box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif; background: var(--bg); margin: 0; color: var(--text); font-size: 13px; -webkit-font-smoothing: antialiased; }
+
+/* Topbar */
+.topbar { height: 48px; background: #fff; border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 16px; position: fixed; top: 0; left: 0; right: 0; z-index: 30; gap: 12px; }
+.topbar .brand { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+.topbar .brand .dot { color: var(--primary); }
+
+/* Sidebar */
+.sidebar { width: 240px; background: var(--sidebar-bg); border-right: 1px solid var(--border); position: fixed; top: 48px; bottom: 0; overflow-y: auto; padding: 12px 0; }
+.sidebar-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 16px; font-size: 13px; color: #36414F; cursor: pointer; border: none; background: none; font-family: inherit; }
+.sidebar-item:hover { background: var(--primary-light); color: var(--primary); }
+.sidebar-item.active { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+.sidebar-title { padding: 12px 16px 4px; font-size: 10px; font-weight: 700; text-transform: uppercase; color: #9AA4B2; letter-spacing: 0.5px; }
+.sidebar-item .icon { width: 16px; height: 16px; opacity: 0.7; flex-shrink: 0; }
+
+/* Main */
+.main { margin-left: 240px; padding: 24px; padding-top: 72px; min-height: 100vh; }
+.page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.page-head h1 { font-size: 18px; font-weight: 600; margin: 0; }
+
+/* Cards */
+.card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
+
+/* Buttons - real buttons, not text */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border); background: #fff; color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500; font-family: inherit; line-height: 1.4; transition: all 0.12s; text-decoration: none; white-space: nowrap; }
+.btn:hover { background: #F7F8F9; border-color: #C8CDD4; }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+.btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: #fff; }
+.btn-danger { background: #fff; color: #DC2626; border-color: #FECACA; }
+.btn-danger:hover { background: #FEF2F2; }
+.btn-sm { padding: 4px 10px; font-size: 12px; }
+.btn-lg { padding: 9px 18px; font-size: 14px; }
+.btn-block { width: 100%; }
+.btn .icon { width: 14px; height: 14px; }
+
+/* Tables */
+.fe-table { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff; }
+.fe-table th { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); background: #FAFBFC; font-weight: 600; color: #6C7684; font-size: 11px; text-transform: uppercase; letter-spacing: 0.3px; }
+.fe-table td { padding: 10px 12px; border-bottom: 1px solid #F0F1F3; vertical-align: middle; }
+.fe-table tr:hover td { background: #FAFBFC; }
+.fe-table tr:last-child td { border-bottom: none; }
+
+/* Forms */
+.form-control { width: 100%; height: 32px; padding: 4px 8px; border: 1px solid #D1D8DD; border-radius: 6px; font-size: 13px; font-family: inherit; background: #fff; transition: border-color 0.12s; }
+.form-control:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-light); }
+.form-control::placeholder { color: #9AA4B2; }
+label.form-label { display: block; font-size: 12px; font-weight: 500; color: var(--text-muted); margin-bottom: 4px; }
+.field { margin-bottom: 12px; }
+textarea.form-control { height: auto; min-height: 60px; padding: 8px; resize: vertical; }
+
+/* Messages */
+.msg { padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; font-size: 12px; }
+.msg-err { background: #FEF2F2; color: #DC2626; border: 1px solid #FECACA; }
+.msg-ok { background: #F0FDF4; color: #16A34A; border: 1px solid #BBF7D0; }
+.msg-warn { background: #FFFBEB; color: #D97706; border: 1px solid #FDE68A; }
+
+/* Badges */
+.badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 500; }
+.badge-blue { background: var(--primary-light); color: var(--primary); }
+.badge-gray { background: #F3F4F6; color: #6B7280; }
+.badge-green { background: #F0FDF4; color: #16A34A; }
+
+/* Empty state */
+.empty { text-align: center; padding: 40px 20px; color: var(--text-muted); }
+.empty .icon { width: 32px; height: 32px; margin-bottom: 8px; opacity: 0.3; }
+
+/* Login */
+.login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); }
+.login-card { background: #fff; border-radius: 12px; padding: 32px; width: 380px; box-shadow: 0 4px 24px rgba(0,0,0,0.06); border: 1px solid var(--border); }
+.login-card h2 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+.login-card .sub { color: var(--text-muted); font-size: 12px; margin-bottom: 20px; }
+
+/* Grid */
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+/* Icons inline */
+.icon { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+
+<!-- Topbar -->
+<div class="topbar">
+  <div class="brand">rweb<span class="dot">.</span></div>
+  <span class="badge badge-gray">Desk</span>
+  <div style="margin-left:auto;display:flex;align-items:center;gap:8px;">
+    <span id="userLabel" style="color:var(--text-muted);font-size:12px;"></span>
+    <button class="btn btn-sm" id="logout" hidden onclick="logout()">Sign out</button>
+  </div>
+</div>
+
+<!-- Login -->
+<div id="login" class="login-page">
+  <div class="login-card">
+    <div style="text-align:center;margin-bottom:8px;"><div class="brand" style="font-size:22px;justify-content:center;">rweb<span class="dot">.</span></div></div>
+    <h2>Sign in</h2>
+    <div class="sub">Sign in to your rweb workspace</div>
+    <div id="lmsg"></div>
+    <div class="field">
+      <label class="form-label">Email</label>
+      <input id="lemail" class="form-control" type="email" placeholder="admin@example.com" value="admin@example.com">
+    </div>
+    <div class="field">
+      <label class="form-label">Password</label>
+      <input id="lpass" class="form-control" type="password" placeholder="••••••••">
+    </div>
+    <button class="btn btn-primary btn-block btn-lg" id="lsign">Sign in</button>
+  </div>
+</div>
+
+<!-- App -->
+<div id="app" hidden>
+  <aside class="sidebar">
+    <div class="sidebar-title">Workspace</div>
+    <button class="sidebar-item active" data-page="doctypes" onclick="nav('doctypes')">
+      <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+      DocTypes
+    </button>
+    <button class="sidebar-item" data-page="sites" onclick="nav('sites')">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+      Sites
+    </button>
+    <div class="sidebar-title">Manage</div>
+    <button class="sidebar-item" data-page="settings" onclick="nav('settings')">
+      <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      Settings
+    </button>
+  </aside>
+
+  <div class="main">
+    <div id="msg"></div>
+
+    <!-- DocTypes page -->
+    <div id="page-doctypes">
+      <div class="page-head">
+        <h1>DocTypes</h1>
+        <button class="btn btn-primary" onclick="newDoctype()">
+          <svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          New DocType
+        </button>
+      </div>
+      <div class="card" style="padding:0;overflow:hidden;">
+        <table class="fe-table">
+          <thead><tr><th>Name</th><th>Label</th><th>Module</th><th style="text-align:right;">Fields</th><th style="width:80px;"></th></tr></thead>
+          <tbody id="dtList"><tr><td colspan="5" class="empty">Loading...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Sites page -->
+    <div id="page-sites" hidden>
+      <div class="page-head">
+        <h1>Sites</h1>
+        <button class="btn btn-primary" onclick="newSite()">
+          <svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Create Site
+        </button>
+      </div>
+      <div class="card" style="padding:0;overflow:hidden;">
+        <table class="fe-table">
+          <thead><tr><th>Site</th><th>Database</th><th style="width:80px;"></th></tr></thead>
+          <tbody id="siteList"><tr><td colspan="3" class="empty">Loading...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Settings page -->
+    <div id="page-settings" hidden>
+      <div class="page-head"><h1>Settings</h1></div>
+      <div class="card">
+        <h3 style="font-size:14px;font-weight:600;margin:0 0 12px;">Deployment</h3>
+        <p style="color:var(--text-muted);margin:0 0 12px;font-size:12px;">rweb is a single binary. Deploy with one command or via Docker.</p>
+        <div style="background:#F7F8F9;padding:12px;border-radius:6px;font-family:monospace;font-size:12px;margin-bottom:12px;">
+# Build release<br>
+cargo build --release<br><br>
+# Run<br>
+./target/release/rweb-cli start
+        </div>
+        <div style="background:#F7F8F9;padding:12px;border-radius:6px;font-family:monospace;font-size:12px;">
+# Docker<br>
+docker build -t rweb .<br>
+docker run -p 5150:5150 rweb
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let TOKEN=localStorage.getItem('rweb_token')||'';
+const H=()=>({'Content-Type':'application/json',...(TOKEN?{'Authorization':'Bearer '+TOKEN}:{})});
+
+async function api(path,opt={}){
+  const r=await fetch(path,{...opt,headers:{...H(),...(opt.headers||{})}});
+  const t=await r.text();let j;try{j=JSON.parse(t)}catch{j=t}
+  if(!r.ok){let m=j&&j.message?j.message:j&&j.error?j.error:j&&j.description?j.description:(typeof j==='string'?j:'');throw new Error(m||(r.status+' '+r.statusText))}
+  return j
+}
+
+function show(m,ok=false){
+  const el=document.getElementById('msg');
+  if(el){el.innerHTML='<div class="msg '+(ok?'msg-ok':'msg-err')+'">'+esc(m)+'</div>';setTimeout(()=>el.innerHTML='',4000)}
+}
+
+function nav(page){
+  document.querySelectorAll('[id^="page-"]').forEach(el=>el.hidden=true);
+  const p=document.getElementById('page-'+page);if(p)p.hidden=false;
+  document.querySelectorAll('.sidebar-item').forEach(b=>b.classList.remove('active'));
+  const btn=document.querySelector('.sidebar-item[data-page="'+page+'"]');if(btn)btn.classList.add('active');
+  if(page==='doctypes')loadDoctypes();
+  if(page==='sites')loadSites();
+}
+
+async function loadDoctypes(){
+  try{
+    const dts=await api('/api/doctype');
+    const list=dts.sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+    document.getElementById('dtList').innerHTML=list.map(d=>
+      '<tr><td><b>'+esc(d.name)+'</b></td><td>'+esc(d.label||'')+'</td><td><span class="badge badge-gray">'+esc(d.module||'Custom')+'</span></td><td style="text-align:right;">'+(d.fields||[]).length+'</td><td style="text-align:right;"><button class="btn btn-sm btn-danger" onclick="delDoctype(\''+esc(d.name).replace(/'/g,"\\'")+'\')">Delete</button></td></tr>'
+    ).join('')||'<tr><td colspan="5" class="empty">No DocTypes yet. Click "New DocType" to create one.</td></tr>';
+  }catch(e){document.getElementById('dtList').innerHTML='<tr><td colspan="5" class="msg msg-err">'+esc(e.message)+'</td></tr>'}
+}
+
+async function delDoctype(name){
+  if(!confirm('Delete DocType "'+name+'"?'))return;
+  try{await api('/api/doctype/'+encodeURIComponent(name),{method:'DELETE'});show('DocType deleted',true);loadDoctypes();}catch(e){show(e.message)}
+}
+
+function newDoctype(){
+  const name=prompt('DocType name:');if(!name)return;
+  api('/api/doctype',{method:'POST',body:JSON.stringify({name:name,label:name,fields:[],permissions:[{role:'',permlevel:0,read:true,write:true,create:true,delete:true}]})})
+    .then(()=>{show('DocType created',true);loadDoctypes();}).catch(e=>show(e.message))
+}
+
+async function loadSites(){
+  try{
+    const sites=await api('/api/site').catch(()=>[]);
+    document.getElementById('siteList').innerHTML=(sites||[]).map(s=>
+      '<tr><td><b>'+esc(s.name||s.site||'')+'</b></td><td style="font-family:monospace;font-size:11px;color:var(--text-muted);">'+esc(s.db_path||s.database||'')+'</td><td></td></tr>'
+    ).join('')||'<tr><td colspan="3" class="empty">No sites yet.</td></tr>';
+  }catch(e){document.getElementById('siteList').innerHTML='<tr><td colspan="3" class="msg msg-err">'+esc(e.message)+'</td></tr>'}
+}
+
+function newSite(){
+  const name=prompt('Site name (e.g. mysite.localhost):');if(!name)return;
+  api('/api/site',{method:'POST',body:JSON.stringify({name:name})})
+    .then(()=>{show('Site created: '+name,true);loadSites();}).catch(e=>show(e.message))
+}
+
+function logout(){localStorage.removeItem('rweb_token');TOKEN='';location.reload();}
+
+document.getElementById('lsign').onclick=async()=>{
+  try{
+    const r=await api('/api/auth/login',{method:'POST',body:JSON.stringify({email:document.getElementById('lemail').value,password:document.getElementById('lpass').value})});
+    TOKEN=r.token;localStorage.setItem('rweb_token',TOKEN);
+    document.getElementById('login').hidden=true;document.getElementById('app').hidden=false;
+    document.getElementById('userLabel').textContent='Administrator';
+    document.getElementById('logout').hidden=false;
+    loadDoctypes();
+  }catch(e){document.getElementById('lmsg').innerHTML='<div class="msg msg-err">'+esc(e.message)+'</div>'}
+};
+
+if(TOKEN){
+  document.getElementById('login').hidden=true;document.getElementById('app').hidden=false;
+  document.getElementById('userLabel').textContent='Administrator';document.getElementById('logout').hidden=false;
+  loadDoctypes();
+}
+</script>
+</body>
+</html>

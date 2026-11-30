@@ -1,0 +1,15 @@
+pub mod app;
+pub mod controllers;
+pub mod doctype;
+pub mod initializers;
+pub mod models;
+pub mod permissions;
+pub mod service;
+pub mod shared;
+pub mod tasks;
+pub mod turso_db;
+pub mod views;
+pub mod workers;
+pub mod mailers;
+pub mod admin;
+pub mod frontend;
