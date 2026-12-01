@@ -11,18 +11,19 @@ Task IDs refer to the project plan (the working task list).
 | --- | --- | --- |
 | DocType JSON (fields, options, child tables) | ✅ runtime registry | — |
 | `tab<DocType>` tables, auto schema sync | ✅ initializer + ALTER sync | — |
-| naming series (`#`, hash, prompt) | ✅ `naming.rs` | — |
+| naming series (`.YYYY.`/`{token}`/`#` runs, hash, prompt) | ✅ `naming.rs` | — |
 | Standard columns + child table columns | ✅ | — |
 | `owner/creation/modified/modified_by/docstatus/idx` | ✅ | — |
 | Submit / cancel / amend | ✅ | — |
-| Rename doc (with series) | ✅ | — |
+| Rename doc (with series, `allow_rename` default) | ✅ | — |
+| Duplicate name → `DuplicateEntryError` (409) | ✅ | — |
 | Version history (tabVersion) | ✅ endpoint + Desk tab | — |
 | Single DocTypes (tabSingles) | 🟡 save/get endpoints | Desk page for singles |
 | Link field validation on save | 🟡 fetch linked value used | enforce existence + `Link` filters |
 | `fetch_from` | 🟡 field parsed | apply on save/validate |
 | `depends_on` / `mandatory_depends_on` | 🟡 parsed | Desk conditional rendering + server check |
 | Defaults, `reqd`, `unique`, read-only | ✅ validated in engine | — |
-| Numeric precision, currency formatting | 🟡 | #16 |
+| Numeric precision, currency formatting | ✅ Desk + list formatting | — |
 | Permissions: role / permlevel / if_owner | 🟡 base checks | field-level (permlevel) filtering, #32 |
 | User permissions (row-level) | ❌ | #32 |
 | Doc shares | ❌ | #32 |

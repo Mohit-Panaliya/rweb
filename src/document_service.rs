@@ -2210,7 +2210,14 @@ fn select_columns(
     user: &UserContext,
     owner: Option<&str>,
 ) -> Vec<String> {
-    let mut candidates: Vec<String> = if requested.is_empty() {
+    let mut candidates: Vec<String> = if requested.iter().any(|c| c == "*") {
+        let mut all: Vec<String> = ["name", "owner", "creation", "modified", "modified_by", "docstatus", "idx"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        all.extend(dt.data_fields().map(|f| f.fieldname.clone()));
+        all
+    } else if requested.is_empty() {
         dt.list_fields()
     } else {
         requested.to_vec()

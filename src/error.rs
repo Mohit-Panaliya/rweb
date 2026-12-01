@@ -6,6 +6,7 @@ pub enum EngineError {
     Validation(String),
     Permission(String),
     NotFound(String),
+    Duplicate(String),
     Db(DbErr),
 }
 
@@ -15,6 +16,7 @@ impl std::fmt::Display for EngineError {
             EngineError::Validation(msg) => write!(f, "{msg}"),
             EngineError::Permission(msg) => write!(f, "{msg}"),
             EngineError::NotFound(msg) => write!(f, "{msg}"),
+            EngineError::Duplicate(msg) => write!(f, "{msg}"),
             EngineError::Db(err) => write!(f, "{err}"),
         }
     }
@@ -22,9 +24,32 @@ impl std::fmt::Display for EngineError {
 
 impl std::error::Error for EngineError {}
 
+/// Turso surfaces duplicate primary keys as `UNIQUE constraint failed:
+/// tabnote.name`; map that to a Frappe-style DuplicateEntryError instead of a
+/// generic 500.
+fn unique_violation(err: &DbErr) -> Option<String> {
+    const MARKER: &str = "UNIQUE constraint failed: ";
+    let text = err.to_string();
+    let idx = text.find(MARKER)?;
+    let tail: String = text[idx + MARKER.len()..]
+        .split(['(', ')', '\n'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if tail.is_empty() {
+        Some("Duplicate entry".to_string())
+    } else {
+        Some(format!("Duplicate entry: {tail} already exists"))
+    }
+}
+
 impl From<DbErr> for EngineError {
     fn from(err: DbErr) -> Self {
-        EngineError::Db(err)
+        match unique_violation(&err) {
+            Some(message) => EngineError::Duplicate(message),
+            None => EngineError::Db(err),
+        }
     }
 }
 

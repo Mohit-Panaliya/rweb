@@ -39,7 +39,7 @@ fn exc_type(status: StatusCode) -> &'static str {
         403 => "PermissionError",
         404 => "DoesNotExistError",
         405 => "MethodNotAllowed",
-        409 => "ConflictError",
+        409 => "DuplicateEntryError",
         429 => "RateLimitExceededError",
         _ => "ServerError",
     }

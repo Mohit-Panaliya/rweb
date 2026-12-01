@@ -232,6 +232,11 @@ mod flex_bool {
     }
 }
 
+/// Frappe defaults `allow_rename` to 1, so a missing key must mean *allowed*.
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocField {
     #[serde(default)]
@@ -479,7 +484,7 @@ pub struct DocType {
     pub is_tree: bool,
     #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
     pub is_virtual: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(default = "default_true", deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
     pub allow_rename: bool,
     #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
     pub allow_import: bool,
@@ -520,6 +525,7 @@ impl DocType {
         Self {
             name: name.to_string(),
             module: module.to_string(),
+            allow_rename: true,
             ..Default::default()
         }
     }

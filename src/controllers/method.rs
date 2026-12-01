@@ -25,6 +25,9 @@ fn engine_error(error: EngineError) -> Error {
         EngineError::NotFound(message) => {
             Error::CustomError(StatusCode::NOT_FOUND, ErrorDetail::with_reason(message))
         }
+        EngineError::Duplicate(message) => {
+            Error::CustomError(StatusCode::CONFLICT, ErrorDetail::with_reason(message))
+        }
         EngineError::Db(err) => {
             tracing::error!("method database error: {err}");
             Error::InternalServerError
@@ -220,15 +223,23 @@ async fn call(
             let user = user_from_headers(&ctx, &headers).await?;
             let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
             let name = args.str("name").ok_or_else(|| missing("name"))?;
-            let patch = match args.json("fieldname") {
+            let mut patch = match args.json("fieldname") {
                 Some(JsonValue::Object(map)) => Document::from_value(JsonValue::Object(map)),
                 Some(JsonValue::String(field)) => {
                     let mut patch = Document::new();
                     patch.set(&field, args.json("value").unwrap_or(JsonValue::Null));
                     patch
                 }
-                _ => return Err(missing("fieldname")),
+                _ => Document::new(),
             };
+            if let Some(JsonValue::Object(values)) = args.json("values") {
+                for (field, value) in values {
+                    patch.set(&field, value);
+                }
+            }
+            if patch.is_empty() {
+                return Err(missing("fieldname"));
+            }
             let updated =
                 document_service::update(db.connection(), &registry, doctype, name, patch, &user)
                     .await
@@ -264,7 +275,7 @@ async fn call(
             let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
             let old_name = args.str("old_name").ok_or_else(|| missing("old_name"))?;
             let new_name = args.str("new_name").ok_or_else(|| missing("new_name"))?;
-            let doc = document_service::rename(
+            document_service::rename(
                 db.connection(),
                 &registry,
                 doctype,
@@ -274,7 +285,8 @@ async fn call(
             )
             .await
             .map_err(engine_error)?;
-            message(doc.as_json())
+            // Frappe's frappe.client.rename_doc returns the new name.
+            message(json!(new_name))
         }
 
         other => Err(Error::CustomError(

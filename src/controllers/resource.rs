@@ -22,6 +22,9 @@ fn engine_error(error: EngineError) -> Error {
         EngineError::NotFound(message) => {
             Error::CustomError(StatusCode::NOT_FOUND, ErrorDetail::with_reason(message))
         }
+        EngineError::Duplicate(message) => {
+            Error::CustomError(StatusCode::CONFLICT, ErrorDetail::with_reason(message))
+        }
         EngineError::Db(err) => {
             tracing::error!("doctype engine database error: {err}");
             Error::InternalServerError
@@ -41,7 +44,11 @@ async fn list_docs(
 ) -> Result<Response> {
     let user = authz::user_context(&ctx, &auth).await?;
     let (db, registry) = stores(&ctx)?;
-    let options = ListOptions::from_query(&query).map_err(engine_error)?;
+    let mut options = ListOptions::from_query(&query).map_err(engine_error)?;
+    // Frappe's REST list returns every field unless the caller narrows it.
+    if options.fields.is_empty() {
+        options.fields = vec!["*".to_string()];
+    }
     let (docs, total) = document_service::list(db.connection(), &registry, &doctype, &user, &options)
         .await
         .map_err(engine_error)?;

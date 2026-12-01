@@ -65,6 +65,9 @@ fn resolve_tokens(pattern: &str, doc: &Map<String, Json>) -> String {
             "HH" => format!("{:02}", now.hour()),
             "mm" => format!("{:02}", now.minute()),
             "ss" => format!("{:02}", now.second()),
+            // `{#####}` is a series token: drop the braces so the hash run stays
+            // at the end of the resolved pattern where split_hash_run finds it.
+            other if !other.is_empty() && other.chars().all(|c| c == '#') => other.to_string(),
             other => match doc.get(other) {
                 Some(Json::String(s)) => s.clone(),
                 Some(Json::Number(n)) => n.to_string(),
@@ -74,6 +77,43 @@ fn resolve_tokens(pattern: &str, doc: &Map<String, Json>) -> String {
         };
         out.push_str(&value);
         rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    resolve_dot_tokens(&out, &now)
+}
+
+/// Frappe series use `.YYYY.`-style tokens (e.g. `SINV-.YYYY.-.####`).
+fn resolve_dot_tokens(pattern: &str, now: &chrono::DateTime<chrono::Local>) -> String {
+    if !pattern.contains('.') {
+        return pattern.to_string();
+    }
+    let mut out = String::with_capacity(pattern.len() + 4);
+    let mut rest = pattern;
+    while let Some(idx) = rest.find('.') {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx..];
+        let matched = [".YYYY.", ".YY.", ".MM.", ".DD.", ".HH.", ".mm.", ".ss."]
+            .iter()
+            .find_map(|token| after.strip_prefix(token).map(|remainder| (*token, remainder)));
+        match matched {
+            Some((token, remainder)) => {
+                let value = match token {
+                    ".YYYY." => format!("{:04}", now.year()),
+                    ".YY." => format!("{:02}", now.year() % 100),
+                    ".MM." => format!("{:02}", now.month()),
+                    ".DD." => format!("{:02}", now.day()),
+                    ".HH." => format!("{:02}", now.hour()),
+                    ".mm." => format!("{:02}", now.minute()),
+                    _ => format!("{:02}", now.second()),
+                };
+                out.push_str(&value);
+                rest = remainder;
+            }
+            None => {
+                out.push('.');
+                rest = &rest[idx + 1..];
+            }
+        }
     }
     out.push_str(rest);
     out
