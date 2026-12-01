@@ -212,8 +212,11 @@ fn pump_stream<R: std::io::Read + Send + 'static>(stream: R, logs: LogBuffer) {
 
 #[cfg(windows)]
 fn shell_command(command: &str) -> Command {
+    use std::os::windows::process::CommandExt;
     let mut cmd = Command::new("cmd");
-    cmd.args(["/C", command]);
+    // raw_arg skips Rust's quote-escaping, which otherwise leaks stray quotes
+    // into commands that already contain them (e.g. `node -e "..."`).
+    cmd.arg("/C").raw_arg(command);
     cmd
 }
 

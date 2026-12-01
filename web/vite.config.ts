@@ -1,11 +1,20 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import tailwindcss from '@tailwindcss/vite'
+import frappeui from 'frappe-ui/vite'
 import { fileURLToPath, URL } from 'node:url'
 
 export default defineConfig({
   base: '/admin/',
-  plugins: [vue(), tailwindcss()],
+  plugins: [
+    // Standalone build: no bench, no Jinja boot data, no frappe dev-server proxy.
+    frappeui({
+      frappeProxy: false,
+      jinjaBootData: false,
+      buildConfig: false,
+      codeLanguages: false,
+    }),
+    vue(),
+  ],
   resolve: {
     dedupe: ['vue', 'vue-router'],
     alias: {
@@ -25,6 +34,6 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: false,
-    chunkSizeWarningLimit: 800,
+    chunkSizeWarningLimit: 1200,
   },
 })

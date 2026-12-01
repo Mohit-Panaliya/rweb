@@ -40,7 +40,7 @@ RWEB_DB=data/app.db ./target/debug/rweb-cli start
 - **Permissions**: roles, `permlevel` field access, `if_owner`; Administrator and
   System Manager bypass.
 - **Change history** in `tabVersion` (who changed what, when).
-- **Embedded Desk** (Vue 3 + Tailwind, bundled into the binary) — DocType builder,
+- **Embedded Desk** (Vue 3 + Vite + Tailwind 3 + frappe-ui, bundled into the binary) — DocType builder,
   list, form, login. Served at `/admin`.
 - **Real transactions.** The forked `sea-orm-turso` adapter runs a connection pool
   over MVCC (`PRAGMA journal_mode='mvcc'`, `BEGIN CONCURRENT`), flushes on commit,
@@ -174,7 +174,7 @@ crates/
 ├── sea-orm-turso/       SeaORM adapter for Turso: MVCC, pool, transactions, retry hint
 └── rweb-web/            tiny static site host (tiny_http, std only)
 
-web/                     Vue 3 + TS + Vite + Tailwind Desk (built into web/dist, embedded)
+web/                     Vue 3 + TS + Vite + Tailwind 3 + frappe-ui Desk (built into web/dist, embedded)
 migration/               SeaORM migrations (framework DB only)
 config/                  Loco YAML config
 ```
