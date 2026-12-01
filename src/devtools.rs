@@ -156,6 +156,19 @@ impl ProcessManager {
         Ok(())
     }
 
+    /// (tracked, running) — for the health endpoint.
+    pub fn summary(&self) -> (usize, usize) {
+        let mut managed = self.inner.lock().unwrap();
+        let total = managed.len();
+        let mut running = 0;
+        for entry in managed.values_mut() {
+            if matches!(entry.child.try_wait(), Ok(None)) {
+                running += 1;
+            }
+        }
+        (total, running)
+    }
+
     fn list(&self) -> Vec<JsonValue> {
         let mut managed = self.inner.lock().unwrap();
         managed

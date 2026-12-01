@@ -101,6 +101,12 @@ GET  /magic-link/{token}
 POST /resend-verification-mail {email}
 ```
 
+### Health — `/api/health`
+```
+GET /api/health
+```
+No auth. Reports `status`, `version`, `pid`, `uptime_seconds`, `db` (path, bytes, pool size, journal mode, DocType count), `requests` (total and 4xx/5xx errors), and — full variant only — `processes` (tracked/running dev processes).
+
 ### DocType metadata â€” `/api/doctype`
 ```
 GET    /            list all DocTypes

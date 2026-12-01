@@ -11,6 +11,7 @@ pub mod frappe_errors;
 pub mod frontend;
 pub mod initializers;
 pub mod mailers;
+pub mod metrics;
 pub mod models;
 pub mod naming;
 pub mod permissions;

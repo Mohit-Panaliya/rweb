@@ -62,7 +62,7 @@ Task IDs refer to the project plan (the working task list).
 | Rate limiting | ❌ | #41 (with CSRF) |
 | Backup / restore | 🟡 `db:backup` | restore + bench mapping, #41 |
 | Bench CLI (migrate, console, set-config) | 🟡 `start`, `task`, db tasks | #41 |
-| Health & metrics | 🟡 `/api/health` | #15 |
+| Health & metrics | ✅ `/api/health`: version, pid, uptime, db status, request counters | full adds supervised process counts |
 | Web forms / portal / website | 🟡 static web variant | later |
 | Fixtures sync | 🟡 boot-time import | export side, #38 |
 

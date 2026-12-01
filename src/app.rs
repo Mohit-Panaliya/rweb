@@ -46,6 +46,7 @@ impl Hooks for App {
     }
 
     async fn after_context(ctx: AppContext) -> Result<AppContext> {
+        crate::controllers::health::mark_start();
         let db = TursoDb::connect(None)
             .await
             .map_err(|e| Error::Message(format!("Turso startup failed: {e}")))?;
@@ -84,6 +85,7 @@ impl Hooks for App {
 
     fn middlewares(ctx: &AppContext) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
         let mut stack = loco_rs::controller::middleware::default_middleware_stack(ctx);
+        stack.push(Box::new(crate::metrics::RequestMetrics));
         stack.push(Box::new(crate::frappe_errors::FrappeErrors));
         stack
     }
