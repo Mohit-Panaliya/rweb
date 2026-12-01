@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use loco_rs::{
     Error,
     app::{AppContext, Hooks, Initializer},
-    bgworker::{BackgroundWorker, Queue},
+    bgworker::Queue,
     boot::{create_app, BootResult, StartMode},
     config::Config,
     controller::AppRoutes,
@@ -15,8 +15,14 @@ use migration::Migrator;
 use std::path::Path;
 
 #[allow(unused_imports)]
-use crate::{controllers, doctype::DocTypeRegistry, initializers, models::_entities::users, shared, tasks, turso_db::TursoDb, workers::downloader::DownloadWorker};
-use std::sync::Arc;
+use crate::{
+    controllers, doctype::DocTypeRegistry, initializers, models::_entities::users, shared, tasks,
+    turso_db::TursoDb,
+};
+#[cfg(feature = "full")]
+use crate::workers::downloader::DownloadWorker;
+#[cfg(feature = "full")]
+use loco_rs::bgworker::BackgroundWorker;
 
 pub struct App;
 #[async_trait]
@@ -40,9 +46,13 @@ impl Hooks for App {
     }
 
     async fn after_context(ctx: AppContext) -> Result<AppContext> {
-        let db = TursoDb::connect("data/rweb.db").await.map_err(|e| Error::Message(format!("Turso startup failed: {e}")))?;
+        let db = TursoDb::connect(None)
+            .await
+            .map_err(|e| Error::Message(format!("Turso startup failed: {e}")))?;
+        tracing::info!(path = db.path(), mvcc = true, "Turso database ready");
         ctx.shared_store.insert(db);
-        ctx.shared_store.insert(Arc::new(DocTypeRegistry::new()));
+        #[cfg(feature = "full")]
+        ctx.shared_store.insert(crate::devtools::ProcessManager::new());
         Ok(ctx)
     }
 
@@ -51,17 +61,30 @@ impl Hooks for App {
     }
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
-        AppRoutes::with_default_routes()
+        let routes = AppRoutes::with_default_routes()
             .add_route(controllers::auth::routes())
             .add_route(controllers::health::routes())
             .add_route(controllers::doctype::routes())
-            .add_route(controllers::document::routes())
-            .add_route(controllers::site::routes())
+            .add_route(controllers::resource::routes())
+            .add_route(controllers::method::routes())
+            // The Desk bundle lives at /admin and calls the API under its base.
+            .add_route(controllers::auth::admin_routes())
+            .add_route(controllers::doctype::admin_routes())
+            .add_route(controllers::resource::admin_routes())
+            .add_route(controllers::method::admin_routes())
             .add_route(crate::admin::routes())
-            .add_route(crate::frontend::routes())
+            .add_route(crate::frontend::routes());
+        // Full variant adds terminal-free dev services (process supervisor).
+        #[cfg(feature = "full")]
+        let routes = routes
+            .add_route(crate::devtools::routes())
+            .add_route(crate::devtools::admin_routes());
+        routes
     }
-    async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
-        queue.register(DownloadWorker::build(ctx)).await?;
+
+    async fn connect_workers(_ctx: &AppContext, _queue: &Queue) -> Result<()> {
+        #[cfg(feature = "full")]
+        _queue.register(DownloadWorker::build(_ctx)).await?;
         Ok(())
     }
 
@@ -70,10 +93,12 @@ impl Hooks for App {
         // tasks-inject (do not remove)
         tasks.register(tasks::user_create::UserCreate);
     }
+
     async fn truncate(ctx: &AppContext) -> Result<()> {
         truncate_table(&ctx.db, users::Entity).await?;
         Ok(())
     }
+
     async fn seed(ctx: &AppContext, base: &Path) -> Result<()> {
         db::seed::<users::ActiveModel>(&ctx.db, &base.join("users.yaml").display().to_string())
             .await?;

@@ -1,32 +1,35 @@
-use loco_rs::prelude::*;
+use axum::http::StatusCode;
+use loco_rs::{controller::ErrorDetail, prelude::*};
 use serde_json::json;
-use crate::{doctype::DocType, permissions, service, shared};
 
-pub fn routes() -> Routes {
-    Routes::new()
-        .prefix("/api/doctype")
-        .add("/", get(list).post(save))
-        .add("/{name}", get(get_one).delete(remove))
+use crate::{authz, doctype::DocType, permissions, shared};
+
+fn forbidden(message: impl Into<String>) -> Error {
+    Error::CustomError(StatusCode::FORBIDDEN, ErrorDetail::with_reason(message))
 }
 
-async fn user_email_and_roles(ctx: &AppContext, auth: &auth::JWT) -> (String, Vec<String>) {
-    let email = match crate::models::users::Model::find_by_pid(&ctx.db, &auth.claims.pid).await {
-        Ok(u) => u.email,
-        Err(_) => String::new(),
-    };
-    (email, vec!["Administrator".to_string(), "All".to_string()])
+fn is_meta_admin(user: &crate::permissions::UserContext) -> bool {
+    user.is_admin() || user.has_role("System Manager")
 }
 
 async fn list(auth: auth::JWT, State(ctx): State<AppContext>) -> Result<Response> {
+    let user = authz::user_context(&ctx, &auth).await?;
     let registry = shared::registry(&ctx)?;
     let mut out = Vec::new();
     for dt in registry.list() {
-        out.push(dt.as_json());
+        if is_meta_admin(&user) || permissions::can_read(&dt, &user) {
+            out.push(dt.as_json());
+        }
     }
     format::json(out)
 }
 
-async fn get_one(_auth: auth::JWT, State(ctx): State<AppContext>, Path(name): Path<String>) -> Result<Response> {
+async fn get_one(
+    auth: auth::JWT,
+    State(ctx): State<AppContext>,
+    Path(name): Path<String>,
+) -> Result<Response> {
+    authz::user_context(&ctx, &auth).await?;
     let registry = shared::registry(&ctx)?;
     match registry.get(&name) {
         Some(dt) => format::json(dt.as_json()),
@@ -34,19 +37,88 @@ async fn get_one(_auth: auth::JWT, State(ctx): State<AppContext>, Path(name): Pa
     }
 }
 
-async fn save(auth: auth::JWT, State(ctx): State<AppContext>, Json(mut dt): Json<DocType>) -> Result<Response> {
-    if let Err(msg) = dt.validate() { return bad_request(msg); }
+async fn save(
+    auth: auth::JWT,
+    State(ctx): State<AppContext>,
+    Json(dt): Json<DocType>,
+) -> Result<Response> {
+    let user = authz::user_context(&ctx, &auth).await?;
+    if !is_meta_admin(&user) {
+        return Err(forbidden(
+            "Only System Manager or Administrator can edit DocTypes",
+        ));
+    }
+    if let Err(message) = dt.validate() {
+        return bad_request(message);
+    }
+
     let db = shared::turso_db(&ctx)?;
-    dt.save(&db).await.map_err(|e| loco_rs::Error::Message(format!("save doctype: {e}")))?;
-    shared::registry(&ctx)?.insert(dt.clone());
-    format::json(json!({"name": dt.name, "table": crate::doctype::table_name(&dt.name), "fields": dt.fields.len()}))
+    let registry = shared::registry(&ctx)?;
+    if let Err(message) = dt.validate_refs(&registry) {
+        return bad_request(message);
+    }
+
+    dt.ensure_table(db.connection())
+        .await
+        .map_err(|err| Error::Message(format!("sync table for {}: {err}", dt.name)))?;
+    dt.save_meta(db.connection())
+        .await
+        .map_err(|err| Error::Message(format!("save doctype {}: {err}", dt.name)))?;
+    registry.insert(dt.clone());
+
+    format::json(json!({
+        "name": dt.name,
+        "table": dt.table(),
+        "fields": dt.fields.len(),
+    }))
 }
 
-async fn remove(auth: auth::JWT, State(ctx): State<AppContext>, Path(name): Path<String>) -> Result<Response> {
+async fn remove(
+    auth: auth::JWT,
+    State(ctx): State<AppContext>,
+    Path(name): Path<String>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Response> {
+    let user = authz::user_context(&ctx, &auth).await?;
+    if !is_meta_admin(&user) {
+        return Err(forbidden(
+            "Only System Manager or Administrator can delete DocTypes",
+        ));
+    }
+
     let registry = shared::registry(&ctx)?;
-    let _dt = match registry.get(&name) { Some(d) => d, None => return not_found() };
+    let Some(dt) = registry.get(&name) else {
+        return not_found();
+    };
+
     let db = shared::turso_db(&ctx)?;
-    db.execute(&format!("DELETE FROM \"_doctypes\" WHERE \"name\" = ?"), vec![turso::Value::Text(name.clone())]).await.map_err(|e| loco_rs::Error::Message(format!("delete doctype: {e}")))?;
-    shared::registry(&ctx)?.types.write().unwrap().remove(&name);
-    format::json(json!({"deleted": name}))
+    if query.get("drop").map(|v| v == "true").unwrap_or(false) {
+        db.connection()
+            .execute_unprepared(&format!(
+                "DROP TABLE IF EXISTS {}",
+                crate::doctype::quote_ident(&dt.table())
+            ))
+            .await
+            .map_err(|err| Error::Message(format!("drop table for {name}: {err}")))?;
+    }
+    DocType::delete_meta(db.connection(), &name)
+        .await
+        .map_err(|err| Error::Message(format!("delete doctype {name}: {err}")))?;
+    registry.remove(&name);
+
+    format::json(json!({ "deleted": name }))
+}
+
+fn add_routes(routes: Routes) -> Routes {
+    routes
+        .add("/", get(list).post(save))
+        .add("/{name}", get(get_one).delete(remove))
+}
+
+pub fn routes() -> Routes {
+    add_routes(Routes::new().prefix("/api/doctype"))
+}
+
+pub fn admin_routes() -> Routes {
+    add_routes(Routes::new().prefix("/admin/api/doctype"))
 }

@@ -1,4 +1,5 @@
 [workspace]
+members = ["migration", "crates/sea-orm-turso", "crates/rweb-web"]
 
 [package]
 name = "rweb"
@@ -6,6 +7,24 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 default-run = "rweb-cli"
+
+# Build variants. All are the same source tree; user content (DocTypes,
+# scripts, sites) is data, so switching behaviour never needs a recompile.
+#   lite  - DocType engine + REST + Desk UI, no background services
+#   full  - lite + auth extras + workers + cache controls + process manager
+#   web   - separate crate `rweb-web` (cargo build -p rweb-web)
+[features]
+default = ["full"]
+lite = []
+full = ["lite"]
+
+[profile.tiny]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -39,7 +58,8 @@ uuid = { version = "1.6", features = ["v4"] }
 # and a headless app can still emit them for external consumers.
 ts-rs = { version = "12", features = ["chrono-impl", "serde-compat"] }
 include_dir = { version = "0.7" }
-turso = "0.7.2"
+mime_guess = "2"
+sea-orm-turso = { path = "crates/sea-orm-turso" }
 
 [[bin]]
 name = "rweb-cli"
@@ -52,3 +72,9 @@ serial_test = { version = "3.1.1" }
 rstest = { version = "0.25" }
 insta = { version = "1.34", features = ["redactions", "yaml", "filters"] }
 dashmap = "6"
+
+# sea-orm 2.0.4's sqlx-sqlite driver boxes Value::String/Bytes/chrono variants
+# that sea-query 1.0.2 stores unboxed on crates.io. The vendored copy removes
+# those Box::new calls so the two releases compose (see vendor/sea-orm).
+[patch.crates-io]
+sea-orm = { path = "vendor/sea-orm" }

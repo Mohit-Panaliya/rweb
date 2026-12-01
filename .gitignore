@@ -3,13 +3,12 @@
 **/*.rs.bk
 
 # Databases / data
-/data/*.db
-/data/*.db-wal
-/data/*.db-shm
-/data/*.sqlite*
+/data
 *.db
 *.db-wal
 *.db-shm
+*.db-log
+*.sqlite*
 /sites
 /sites/**
 

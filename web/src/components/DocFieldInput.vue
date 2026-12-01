@@ -1,0 +1,282 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { INPUT_CLASS, MONO_INPUT_CLASS, TEXTAREA_CLASS } from './styles'
+import type { DocField } from '../api'
+import {
+  fromDatetimeLocal,
+  normalizeTimeInput,
+  parseNumberInput,
+  toDateInput,
+  toDatetimeLocal,
+  toText,
+} from '../utils'
+
+const props = defineProps<{
+  field: DocField
+  modelValue: unknown
+  disabled?: boolean
+  error?: string | null
+}>()
+const emit = defineEmits<{ (e: 'update:modelValue', v: unknown): void }>()
+
+const type = computed(() => props.field.fieldtype)
+
+const selectOptions = computed(() => {
+  const raw = String(props.field.options || '')
+  const parts = raw.includes('\n') ? raw.split('\n') : raw.split(',')
+  return parts.map((s) => s.trim()).filter((s) => s !== '')
+})
+
+const dateValue = computed(() => toDateInput(props.modelValue))
+const datetimeValue = computed(() => toDatetimeLocal(props.modelValue))
+const timeValue = computed(() => normalizeTimeInput(props.modelValue))
+const textValue = computed(() => toText(props.modelValue))
+const numberValue = computed(() => {
+  const v = props.modelValue
+  if (v === null || v === undefined || v === '') return ''
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : ''
+  return String(v)
+})
+const isChecked = computed(() => {
+  const v = props.modelValue
+  return v === 1 || v === true || v === '1'
+})
+const colorValue = computed(() => {
+  const v = toText(props.modelValue)
+  return /^#[0-9a-fA-F]{6}$/.test(v) ? v : '#2490ef'
+})
+const geoValue = computed(() => {
+  const v = props.modelValue
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    return { lat: o.lat ?? o.latitude ?? '', lng: o.lng ?? o.longitude ?? '' }
+  }
+  return { lat: '', lng: '' }
+})
+
+const isNumeric = computed(() => ['Int', 'Float', 'Currency', 'Percent', 'Rating', 'Duration'].includes(type.value))
+const isLongText = computed(() =>
+  ['Text', 'Small Text', 'Long Text', 'Text Editor', 'Markdown Editor', 'HTML Editor', 'Code', 'JSON'].includes(type.value),
+)
+const isPassword = computed(() => type.value === 'Password')
+
+function onInput(ev: Event) {
+  emit('update:modelValue', (ev.target as HTMLInputElement).value === '' ? null : (ev.target as HTMLInputElement).value)
+}
+
+function onNumberInput(ev: Event) {
+  const raw = (ev.target as HTMLInputElement).value
+  emit('update:modelValue', parseNumberInput(raw, type.value === 'Int' || type.value === 'Rating'))
+}
+
+function onSelectChange(ev: Event) {
+  const raw = (ev.target as HTMLSelectElement).value
+  emit('update:modelValue', raw === '' ? null : raw)
+}
+
+function onCheckbox(ev: Event) {
+  emit('update:modelValue', (ev.target as HTMLInputElement).checked ? 1 : 0)
+}
+
+function onColor(ev: Event) {
+  emit('update:modelValue', (ev.target as HTMLInputElement).value)
+}
+
+function onDate(ev: Event) {
+  const raw = (ev.target as HTMLInputElement).value
+  emit('update:modelValue', raw || null)
+}
+
+function onDatetime(ev: Event) {
+  const raw = (ev.target as HTMLInputElement).value
+  emit('update:modelValue', fromDatetimeLocal(raw))
+}
+
+function onTime(ev: Event) {
+  const raw = (ev.target as HTMLInputElement).value
+  emit('update:modelValue', raw || null)
+}
+
+function onGeo(which: 'lat' | 'lng', ev: Event) {
+  const raw = (ev.target as HTMLInputElement).value
+  const num = raw === '' ? null : Number(raw)
+  emit('update:modelValue', {
+    ...geoValue.value,
+    [which]: num === null || Number.isNaN(num) ? null : num,
+  })
+}
+</script>
+
+<template>
+  <!-- Check -->
+  <label
+    v-if="type === 'Check'"
+    class="flex h-7 cursor-pointer items-center gap-2 select-none"
+    :class="disabled ? 'pointer-events-none opacity-60' : ''"
+  >
+    <span class="relative inline-flex h-4 w-4 items-center justify-center">
+      <input
+        type="checkbox"
+        class="peer h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-field-border bg-white transition-colors checked:border-primary checked:bg-primary disabled:cursor-not-allowed"
+        :checked="isChecked"
+        :disabled="disabled"
+        @change="onCheckbox"
+      />
+      <svg class="pointer-events-none absolute h-3 w-3 text-white opacity-0 peer-checked:opacity-100" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m4 12 5 5L20 6" />
+      </svg>
+    </span>
+    <span class="text-[12.5px] text-ink-soft">{{ isChecked ? 'Yes' : 'No' }}</span>
+  </label>
+
+  <!-- Select -->
+  <div v-else-if="type === 'Select'" class="relative">
+    <select
+      :class="[INPUT_CLASS, 'cursor-pointer appearance-none pr-7', error ? 'border-danger' : '']"
+      :value="toText(modelValue)"
+      :disabled="disabled"
+      @change="onSelectChange"
+    >
+      <option value=""></option>
+      <option v-if="selectOptions.length === 0" disabled value="__none">No options defined</option>
+      <option v-for="o in selectOptions" :key="o" :value="o">{{ o }}</option>
+    </select>
+    <svg class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-faint" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6" /></svg>
+  </div>
+
+  <!-- Long / code text -->
+  <textarea
+    v-else-if="isLongText"
+    :class="[TEXTAREA_CLASS, ['Code', 'JSON'].includes(type) ? 'font-mono text-[12px] min-h-[96px]' : '', type === 'Small Text' ? 'min-h-[48px]' : '', type === 'Text Editor' || type === 'HTML Editor' || type === 'Markdown Editor' ? 'min-h-[140px]' : '', error ? 'border-danger' : '']"
+    :value="textValue"
+    :placeholder="field.placeholder"
+    :disabled="disabled"
+    :readonly="field.read_only === 1 || field.read_only === true"
+    @input="onInput"
+  />
+
+  <!-- Numbers -->
+  <input
+    v-else-if="isNumeric"
+    type="number"
+    :class="[INPUT_CLASS, error ? 'border-danger' : '', type === 'Int' || type === 'Rating' ? 'text-right tabular-nums' : 'text-right tabular-nums']"
+    :value="numberValue"
+    :step="type === 'Int' || type === 'Rating' ? '1' : 'any'"
+    :min="field.non_negative === 1 || field.non_negative === true ? '0' : undefined"
+    :placeholder="field.placeholder"
+    :disabled="disabled"
+    :readonly="field.read_only === 1 || field.read_only === true"
+    @input="onNumberInput"
+  />
+
+  <!-- Dates -->
+  <input
+    v-else-if="type === 'Date'"
+    type="date"
+    :class="[INPUT_CLASS, error ? 'border-danger' : '']"
+    :value="dateValue"
+    :disabled="disabled"
+    :readonly="field.read_only === 1 || field.read_only === true"
+    @input="onDate"
+  />
+  <input
+    v-else-if="type === 'Datetime'"
+    type="datetime-local"
+    :class="[INPUT_CLASS, error ? 'border-danger' : '']"
+    :value="datetimeValue"
+    :disabled="disabled"
+    :readonly="field.read_only === 1 || field.read_only === true"
+    @input="onDatetime"
+  />
+  <input
+    v-else-if="type === 'Time'"
+    type="time"
+    :class="[INPUT_CLASS, error ? 'border-danger' : '']"
+    :value="timeValue"
+    :disabled="disabled"
+    :readonly="field.read_only === 1 || field.read_only === true"
+    @input="onTime"
+  />
+
+  <!-- Color -->
+  <div v-else-if="type === 'Color'" class="flex items-center gap-2">
+    <input
+      type="color"
+      class="h-7 w-9 cursor-pointer rounded-md border border-field-border bg-white p-0.5"
+      :value="colorValue"
+      :disabled="disabled"
+      @input="onColor"
+    />
+    <input
+      type="text"
+      :class="[INPUT_CLASS, 'font-mono', error ? 'border-danger' : '']"
+      :value="toText(modelValue)"
+      :disabled="disabled"
+      placeholder="#000000"
+      @input="onInput"
+    />
+  </div>
+
+  <!-- Attach / Image / Barcode / Phone / Geolocation / Rating -->
+  <div v-else-if="type === 'Geolocation'" class="flex items-center gap-2">
+    <input type="number" :class="[INPUT_CLASS, 'text-right']" placeholder="Latitude" :value="geoValue.lat" :disabled="disabled" @input="onGeo('lat', $event)" />
+    <input type="number" :class="[INPUT_CLASS, 'text-right']" placeholder="Longitude" :value="geoValue.lng" :disabled="disabled" @input="onGeo('lng', $event)" />
+  </div>
+  <div v-else-if="type === 'Rating'" class="flex items-center gap-2">
+    <input
+      type="range"
+      min="0"
+      max="5"
+      step="1"
+      class="h-1.5 w-32 cursor-pointer accent-primary"
+      :value="numberValue === '' ? 0 : Number(numberValue)"
+      :disabled="disabled"
+      @input="onNumberInput"
+    />
+    <span class="w-8 text-[12px] tabular-nums text-ink-soft">{{ numberValue === '' ? '—' : numberValue }}<span class="text-faint">/5</span></span>
+  </div>
+  <div v-else-if="type === 'Attach' || type === 'Attach Image' || type === 'Image'" class="flex items-center gap-2">
+    <input
+      type="text"
+      :class="[INPUT_CLASS, 'font-mono text-[12px]', error ? 'border-danger' : '']"
+      :value="textValue"
+      :placeholder="field.placeholder || '/files/…'"
+      :disabled="disabled"
+      @input="onInput"
+    />
+    <span v-if="textValue" class="shrink-0 text-faint" title="File reference">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z" /><path d="M14 3v5h5" /></svg>
+    </span>
+  </div>
+
+  <!-- Password / Barcode / Link / Data / unknown -->
+  <div v-else class="relative">
+    <input
+      :type="isPassword ? 'password' : 'text'"
+      :class="[
+        type === 'Link' || type === 'Dynamic Link' || type === 'Code' || type === 'JSON' ? MONO_INPUT_CLASS : INPUT_CLASS,
+        error ? 'border-danger' : '',
+        type === 'Link' || type === 'Dynamic Link' ? 'pr-6' : '',
+      ]"
+      :value="textValue"
+      :placeholder="field.placeholder || field.description"
+      :disabled="disabled"
+      :readonly="field.read_only === 1 || field.read_only === true"
+      @input="onInput"
+    />
+    <span
+      v-if="type === 'Link'"
+      class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-faint"
+      :title="`Links to ${field.options || 'another DocType'}`"
+    >
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1" /><path d="M14 10a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1" /></svg>
+    </span>
+    <span
+      v-else-if="type === 'Dynamic Link'"
+      class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-faint"
+      :title="`Target from ${field.options || 'a doctype field'}`"
+    >
+      dyn
+    </span>
+  </div>
+</template>

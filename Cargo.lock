@@ -404,6 +404,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ascii"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d92bec98840b8f03a5ff5413de5293bfcd8bf96467cf5452609f939ec6f5de16"
+
+[[package]]
 name = "assert-json-diff"
 version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -938,6 +944,12 @@ dependencies = [
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]
+
+[[package]]
+name = "chunked_transfer"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e4de3bc4ea267985becf712dc6d9eed8b04c953b3fcfb339ebc87acd9804901"
 
 [[package]]
 name = "cipher"
@@ -4154,9 +4166,11 @@ dependencies = [
  "insta",
  "loco-rs",
  "migration",
+ "mime_guess",
  "regex",
  "rstest",
  "sea-orm",
+ "sea-orm-turso",
  "serde",
  "serde_json",
  "serial_test",
@@ -4164,9 +4178,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ts-rs",
- "turso",
  "uuid",
  "validator",
+]
+
+[[package]]
+name = "rweb-web"
+version = "0.1.0"
+dependencies = [
+ "tiny_http",
 ]
 
 [[package]]
@@ -4227,8 +4247,6 @@ dependencies = [
 [[package]]
 name = "sea-orm"
 version = "2.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40bc08e0aa1963295a30473f98d9b4c9c2b0b3a028381e0143cb2647d0a59a32"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -4322,6 +4340,19 @@ dependencies = [
  "sea-schema",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "sea-orm-turso"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "sea-orm",
+ "sea-query",
+ "tokio",
+ "tracing",
+ "turso",
 ]
 
 [[package]]
@@ -5386,6 +5417,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tiny_http"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82"
+dependencies = [
+ "ascii",
+ "chunked_transfer",
+ "httpdate",
+ "log",
+]
+
+[[package]]
 name = "tinystr"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5411,6 +5454,7 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
+ "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",

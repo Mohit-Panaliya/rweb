@@ -1,0 +1,39 @@
+[package]
+name = "sea-orm-turso"
+version = "0.3.0"
+edition = "2021"
+authors = ["Savan", "Mohit Panaliya"]
+description = "A universal SeaORM adapter for Turso Database (MVCC, in-process, async)"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/savan/sea-orm-turso"
+keywords = ["database", "orm", "turso", "sqlite", "mvcc"]
+categories = ["database", "asynchronous"]
+
+[lib]
+name = "sea_orm_turso"
+path = "src/lib.rs"
+
+[features]
+default = ["mvcc"]
+mvcc = []
+
+[dependencies]
+sea-orm = { version = "2.0", default-features = false, features = ["macros", "proxy", "with-chrono", "with-time", "with-json", "with-uuid"] }
+sea-query = { version = "1.0", default-features = false }
+turso = { version = "0.7.2" }
+async-trait = "0.1"
+tokio = { version = "1", features = ["sync", "rt"] }
+tracing = "0.1"
+chrono = "0.4"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+sea-orm = { version = "2.0", features = ["macros"] }
+
+[[test]]
+name = "repro"
+path = "tests/repro.rs"
+
+[[test]]
+name = "adapter"
+path = "tests/adapter.rs"

@@ -27,15 +27,17 @@ pub struct CurrentResponse {
     pub pid: String,
     pub name: String,
     pub email: String,
+    pub roles: Vec<String>,
 }
 
 impl CurrentResponse {
     #[must_use]
-    pub fn new(user: &users::Model) -> Self {
+    pub fn new(user: &users::Model, roles: Vec<String>) -> Self {
         Self {
             pid: user.pid.to_string(),
             name: user.name.clone(),
             email: user.email.clone(),
+            roles,
         }
     }
 }

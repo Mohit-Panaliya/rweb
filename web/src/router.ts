@@ -1,0 +1,83 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { hasToken } from './auth'
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('./pages/Login.vue'),
+    meta: { public: true },
+  },
+  {
+    path: '/',
+    component: () => import('./pages/ShellLayout.vue'),
+    children: [
+      { path: '', redirect: '/doctypes' },
+      {
+        path: 'doctypes',
+        name: 'doctype-list',
+        component: () => import('./pages/DoctypeListPage.vue'),
+        meta: { exact: true },
+      },
+      {
+        // Matches /doctypes/<seg> and /doctypes/<seg>/<seg>; the guard below
+        // strictly resolves which page each URL maps to (Vue Router scores
+        // siblings equally otherwise, so /doctypes/new could match :name).
+        path: 'doctypes/:seg1/:seg2?',
+        name: 'doctypes-dispatch',
+        component: () => import('./pages/RouteDispatch.vue'),
+        meta: { dispatch: true },
+        props: (route) => ({ seg1: String(route.params.seg1 ?? ''), seg2: route.params.seg2 ? String(route.params.seg2) : undefined }),
+      },
+      {
+        path: 'sites',
+        name: 'sites',
+        component: () => import('./pages/PlaceholderPage.vue'),
+        props: { title: 'Sites', subtitle: 'Multi-site management is not available yet.' },
+      },
+      {
+        path: 'dev',
+        name: 'dev',
+        component: () => import('./pages/DevProcessesPage.vue'),
+      },
+      {
+        path: ':pathMatch(.*)*',
+        name: 'not-found',
+        component: () => import('./pages/NotFoundPage.vue'),
+      },
+    ],
+  },
+]
+
+/**
+ * Canonical Desk paths. Named routes are intentionally not used for
+ * DocType-scoped pages: one dispatcher route serves builder/list/form, and
+ * these helpers keep every producer on the same URL shape.
+ */
+export const paths = {
+  doctypeList: '/doctypes',
+  builder: (name?: string) => (name ? `/doctypes/${encodeURIComponent(name)}` : '/doctypes/new'),
+  docList: (doctype: string) => `/doctypes/${encodeURIComponent(doctype)}/list`,
+  docNew: (doctype: string) => `/doctypes/${encodeURIComponent(doctype)}/new`,
+  docForm: (doctype: string, name: string) =>
+    `/doctypes/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`,
+}
+
+export const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes,
+  scrollBehavior() {
+    return { top: 0 }
+  },
+})
+
+router.beforeEach((to) => {
+  const isPublic = to.matched.some((r) => r.meta?.public)
+  if (!isPublic && !hasToken()) {
+    return { name: 'login', query: to.fullPath !== '/' ? { next: to.fullPath } : undefined }
+  }
+  if (to.name === 'login' && hasToken()) {
+    return { name: 'doctype-list' }
+  }
+  return true
+})

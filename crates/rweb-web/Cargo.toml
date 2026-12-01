@@ -1,0 +1,13 @@
+[package]
+name = "rweb-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Sub-1MB static website host for sites built with the rweb stack"
+
+[[bin]]
+name = "rweb-web"
+path = "src/main.rs"
+
+[dependencies]
+tiny_http = "0.12"

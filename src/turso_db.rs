@@ -1,67 +1,78 @@
 use std::sync::Arc;
-use async_trait::async_trait;
-use sea_orm::{DatabaseConnection, DbBackend, DbErr, Statement};
-use turso::{params_from_iter, Builder, Connection};
 
+use loco_rs::prelude::Result;
+use sea_orm::TransactionTrait;
+use sea_orm_turso::{TursoConnection, TursoTransaction};
+
+pub const DEFAULT_DB_PATH: &str = "data/rweb.db";
+
+/// Process-wide handle to the Turso (SQLite + MVCC) database that stores all
+/// DocType metadata and documents. Loco's own `ctx.db` remains the auth/user
+/// database.
+#[derive(Clone)]
 pub struct TursoDb {
-    pub conn: Arc<tokio::sync::Mutex<Connection>>,
-}
-
-impl Clone for TursoDb {
-    fn clone(&self) -> Self {
-        Self { conn: self.conn.clone() }
-    }
+    conn: Arc<TursoConnection>,
 }
 
 impl TursoDb {
-    pub async fn connect(path: &str) -> Result<Self, DbErr> {
-        let db = Builder::new_local(path).build().await.map_err(|e| DbErr::Custom(format!("turso build: {e}")))?;
-        let conn = db.connect().map_err(|e| DbErr::Custom(format!("turso connect: {e}")))?;
-        Ok(Self { conn: Arc::new(tokio::sync::Mutex::new(conn)) })
-    }
+    pub async fn connect(path: Option<&str>) -> Result<Self> {
+        let path = path
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                std::env::var("RWEB_DB").unwrap_or_else(|_| DEFAULT_DB_PATH.to_string())
+            });
 
-    pub async fn execute(&self, sql: &str, params: Vec<turso::Value>) -> Result<u64, DbErr> {
-        let conn = self.conn.lock().await;
-        let p = params_from_iter(params);
-        let affected = conn.execute(sql, p).await.map_err(|e| DbErr::Custom(format!("turso execute: {e}")))?;
-        conn.cacheflush().map_err(|e| DbErr::Custom(format!("turso cacheflush: {e}")))?;
-        Ok(affected)
-    }
-
-    pub async fn query(&self, sql: &str, params: Vec<turso::Value>) -> Result<Vec<turso::Row>, DbErr> {
-        let conn = self.conn.lock().await;
-        let p = params_from_iter(params);
-        let mut rows = conn.query(sql, p).await.map_err(|e| DbErr::Custom(format!("turso query: {e}")))?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next().await.map_err(|e| DbErr::Custom(format!("turso row: {e}")))? {
-            out.push(row);
-        }
-        Ok(out)
-    }
-
-    pub async fn last_insert_id(&self) -> i64 {
-        let conn = self.conn.lock().await;
-        let mut rows = conn.query("SELECT last_insert_rowid()", ()).await.unwrap();
-        if let Some(row) = rows.next().await.unwrap() {
-            if let Ok(turso::Value::Integer(id)) = row.get_value(0) {
-                return id;
+        if path != ":memory:" {
+            if let Some(parent) = std::path::Path::new(&path).parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|err| loco_rs::Error::Message(err.to_string()))?;
+                }
             }
         }
-        0
+
+        let pool = std::env::var("RWEB_DB_POOL")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(8);
+
+        let conn = if path == ":memory:" {
+            TursoConnection::connect_memory().await
+        } else {
+            TursoConnection::connect_with_pool(&path, pool).await
+        }
+        .map_err(|err| loco_rs::Error::Message(err.to_string()))?;
+
+        Ok(Self {
+            conn: Arc::new(conn),
+        })
     }
-}
 
-// Helper to get column value from a turso row
-pub fn get_text(row: &turso::Row, idx: usize) -> Option<String> {
-    row.get_value(idx).ok().and_then(|v| match v {
-        turso::Value::Text(s) => Some(s),
-        _ => None,
-    })
-}
+    pub fn connection(&self) -> &TursoConnection {
+        &self.conn
+    }
 
-pub fn get_int(row: &turso::Row, idx: usize) -> Option<i64> {
-    row.get_value(idx).ok().and_then(|v| match v {
-        turso::Value::Integer(i) => Some(i),
-        _ => None,
-    })
+    pub fn clone_connection(&self) -> Arc<TursoConnection> {
+        Arc::clone(&self.conn)
+    }
+
+    pub async fn begin(&self) -> Result<TursoTransaction> {
+        self.conn
+            .begin()
+            .await
+            .map_err(|err| loco_rs::Error::Message(err.to_string()))
+    }
+
+    pub async fn cacheflush(&self) -> Result<()> {
+        self.conn
+            .cacheflush()
+            .await
+            .map_err(|err| loco_rs::Error::Message(err.to_string()))
+    }
+
+    pub fn path(&self) -> String {
+        self.conn.database_path().to_string()
+    }
 }

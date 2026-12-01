@@ -161,7 +161,8 @@ async fn login(State(ctx): State<AppContext>, Json(params): Json<LoginParams>) -
 #[debug_handler]
 async fn current(auth: auth::JWT, State(ctx): State<AppContext>) -> Result<Response> {
     let user = users::Model::find_by_pid(&ctx.db, &auth.claims.pid).await?;
-    format::json(CurrentResponse::new(&user))
+    let roles = crate::authz::roles_for(&ctx, &user.email).await?;
+    format::json(CurrentResponse::new(&user, roles))
 }
 
 /// Magic link authentication provides a secure and passwordless way to log in to the application.
@@ -258,16 +259,25 @@ async fn resend_verification_email(
     format::json(())
 }
 
-pub fn routes() -> Routes {
-    Routes::new()
-        .prefix("/api/auth")
+fn add_routes(routes: Routes) -> Routes {
+    routes
         .add("/register", post(register))
         .add("/verify/{token}", get(verify))
         .add("/login", post(login))
         .add("/forgot", post(forgot))
         .add("/reset", post(reset))
         .add("/current", get(current))
+        .add("/me", get(current))
         .add("/magic-link", post(magic_link))
         .add("/magic-link/{token}", get(magic_link_verify))
         .add("/resend-verification-mail", post(resend_verification_email))
+}
+
+pub fn routes() -> Routes {
+    add_routes(Routes::new().prefix("/api/auth"))
+}
+
+/// The embedded Desk sends requests relative to its base path.
+pub fn admin_routes() -> Routes {
+    add_routes(Routes::new().prefix("/admin/api/auth"))
 }

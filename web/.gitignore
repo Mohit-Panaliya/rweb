@@ -1,0 +1,7 @@
+node_modules
+*.local
+.vite
+node_modules/.tmp
+
+# dist IS committed: the binary embeds it via include_dir!, so a fresh clone
+# must build without npm. Rebuild with `npm run build` and commit the result.

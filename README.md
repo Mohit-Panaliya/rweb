@@ -1,193 +1,202 @@
-# rweb — Frappe-style single-binary web framework in Rust
+# rweb
 
-**rweb** is a minimal-resource, single-binary web framework built on [Loco](https://loco.rs) (Rust) with embedded [Turso](https://turso.tech) (SQLite-compatible, no external DB server). It reproduces Frappe's **DocType metadata model**: doctypes are data, tables are created/migrated at runtime, no recompilation needed for schema changes.
+A Frappe-compatible, single-binary web framework on **Rust + Loco + Turso (MVCC)**.
+DocTypes are runtime data: define one in the Desk UI and you get a table, an API,
+and CRUD — **no recompile, no rebuild, no migrations to write**.
 
-## What it is
+## Three build variants
 
-- **Single binary** — backend + admin UI + embedded database. No external DB server.
-- **Dual database boundary**: Loco's `ctx.db` (SQLite, for auth/internals) + Turso (for user doctypes). Never cross silently.
-- **Dynamic DocType engine**: create DocTypes at runtime → tables auto-created/migrated → generic CRUD. 78 DocField + 94 DocType + 24 DocPerm properties, 40+ field types.
-- **Permission enforcement**: DocPerm + roles, "Administrator" bypass, "All" implicit role, field masking by permlevel, Link validation.
-- **Polished admin UI**: Frappe-styled Desk at `/admin`, real buttons, DocType management, site creation, deployment info.
-- **Multi-tenancy**: per-site databases under `sites/`, site selection.
-- **No Rust recompilation** for doctype/field/schema changes — everything is data-driven.
+One source tree, three cargo features. Pick the footprint you need.
 
-## Architecture
+| Variant | Build | Size | What you get |
+| --- | --- | --- | --- |
+| **Web** | `cargo build -p rweb-web --profile tiny` | ~0.27 MB | Standalone static site host. Serves `RWEB_WEB_ROOT`, ETag/304, SPA fallback. No DB, no tokio. |
+| **Lite** | `cargo build --no-default-features --features lite` | single binary | CRUD + embedded Desk. Auth/roles, DocType builder, REST API. No process supervisor, no background workers. |
+| **Full** | `cargo build` (default `full`) | single binary | Everything in Lite plus the dev process supervisor (`/api/dev/processes`), background workers, and web-UI start/stop of child services. |
 
-```
-Loco App (src/app.rs)
-├── ctx.db  (Sea-ORM SQLite — auth, users, internals)   [framework layer]
-└── TursoDb (src/turso_db.rs — embedded Turso, WAL)    [doctype data layer]
-    └── shared_store → TursoDb + DocTypeRegistry
+```bash
+# web site host — point it at a folder of static files
+cargo build -p rweb-web --profile tiny
+PORT=8080 RWEB_WEB_ROOT=./sites/acme ./target/tiny/rweb-web
 
-Doctype engine (src/doctype.rs)
-├── DocType { name, fields, permissions, ... }
-├── Field { fieldname, fieldtype, reqd, unique, default, options, permlevel, ... }
-├── FieldType { Data, Text, Int, Float, Decimal, Checkbox, Date, Select, Link, Table, ... }
-└── table_name() → dt_<slug>; CREATE TABLE + ALTER TABLE ADD COLUMN at runtime
+# lite — CRUD + backend UI
+cargo build --no-default-features --features lite
+RWEB_DB=data/app.db ./target/debug/rweb-cli start
 
-Service (src/service.rs)
-├── validate / coerce / create / get / list / update / delete(soft) / restore / permanent_delete
-└── uses raw Turso SQL, quoted identifiers, parameterized values
-
-Permissions (src/permissions.rs)
-└── has_permission / mask_document / read_permlevel
-
-Controllers
-├── /api/auth/*            (scaffold auth: login/register/refresh)
-├── /api/health            (health check)
-├── /api/doctype           (list/save/get/delete DocTypes)
-├── /api/document/{dt}     (list/create/get/update/delete documents)
-├── /api/site              (list/create/delete sites)
-└── /admin                 (polished Desk UI)
-
-Admin UI (admin.html + src/admin.rs)
-└── login · DocTypes · Sites · Settings/Deployment · real buttons
+# full — everything, default
+RWEB_DB=data/app.db ./target/debug/rweb-cli start
 ```
 
-## API
+`[profile.tiny]` keeps `opt-level = "z"`, LTO, `panic = "abort"`, stripped.
 
-### DocType
-```
-GET    /api/doctype                 list all DocTypes
-GET    /api/doctype/{name}          get one
-POST   /api/doctype                 create/update {name, fields[], permissions[]}
-DELETE /api/doctype/{name}          delete DocType
-```
+## What you get
 
-### Document
-```
-GET    /api/document/{doctype}      list
-POST   /api/document/{doctype}      create
-GET    /api/document/{doctype}/{id} read
-PATCH  /api/document/{doctype}/{id} update
-PUT    /api/document/{doctype}/{id} update
-DELETE /api/document/{doctype}/{id} soft-delete
-```
-
-### Site
-```
-GET    /api/site                    list sites
-POST   /api/site                    create site {name}
-DELETE /api/site/{name}             delete site
-```
-
-### Auth (scaffold)
-```
-POST /api/auth/login     {email, password} → {token}
-POST /api/auth/register  {email, password, name}
-GET  /api/auth/me
-```
+- **DocType engine, Frappe-shaped.** Same DocType JSON (`fields`, `permissions`,
+  `naming`, `istable`), `tab<DocType>` tables, standard columns
+  (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`),
+  child tables, `tabSeries`, `tabSingles`, `tabVersion`.
+- **autoname / naming series** (`hash`, `field:...`, `format:...`, `series`).
+- **docstatus lifecycle**: submit → cancel → amend, with `allow_on_submit` rules.
+- **Permissions**: roles, `permlevel` field access, `if_owner`; Administrator and
+  System Manager bypass.
+- **Change history** in `tabVersion` (who changed what, when).
+- **Embedded Desk** (Vue 3 + Tailwind, bundled into the binary) — DocType builder,
+  list, form, login. Served at `/admin`.
+- **Real transactions.** The forked `sea-orm-turso` adapter runs a connection pool
+  over MVCC (`PRAGMA journal_mode='mvcc'`, `BEGIN CONCURRENT`), flushes on commit,
+  and exposes `is_retryable` for write-conflict retries.
+- **Zero rebuild.** Every schema change is data. Restart-free.
 
 ## Running
 
 ```bash
-cargo build
-cargo run                    # or: rweb-cli start
-# visit http://localhost:5150/admin
+cargo run                       # default full variant
+# or
+./target/debug/rweb-cli start
+# Desk: http://localhost:5150/admin
 ```
 
-## Deployment
+First boot seeds `admin@example.com` / `admin` (override with
+`RWEB_ADMIN_EMAIL` / `RWEB_ADMIN_PASSWORD`; a warning is printed for the default).
 
-**Single binary + embedded DB. No external DB server required.**
+Windows note: debug builds need a large stack for the router futures; the binary
+already spawns a 32 MB thread with 8 MB tokio worker stacks, so just run it.
 
-### Release build
-```bash
-cargo build --release
-./target/release/rweb-cli start
+## HTTP API
+
+All of these are also served under `/admin/api/...` for the embedded Desk.
+
+### Auth — `/api/auth`
+```
+POST /register      {email, password, name}
+GET  /verify/{token}
+POST /login         {email, password} → {token}
+POST /forgot        {email}
+POST /reset         {token, password}
+GET  /current       (aliased /me)   Authorization: Bearer <token>
+POST /magic-link    {email}
+GET  /magic-link/{token}
+POST /resend-verification-mail {email}
 ```
 
-### Docker
-```dockerfile
-FROM rust:1.84 AS build
-WORKDIR /app
-COPY . .
-RUN cargo build --release
-
-FROM debian:bookworm-slim
-COPY --from=build /app/target/release/rweb-cli /usr/local/bin/rweb
-COPY --from=build /app/config /app/config
-COPY --from=build /app/admin.html /app/admin.html
-COPY --from=build /app/migration /app/migration
-WORKDIR /app
-RUN mkdir -p data sites
-EXPOSE 5150
-CMD ["rweb", "start"]
+### DocType metadata — `/api/doctype`
 ```
-```bash
-docker build -t rweb .
-docker run -p 5150:5150 -v rweb-data:/app/data rweb
+GET    /            list all DocTypes
+POST   /            create or update a DocType {name, fields, permissions, naming, ...}
+GET    /{name}      read one
+DELETE /{name}      drop
 ```
+Saving a DocType creates/alters its table immediately (quote-aware cache invalidation
+on DDL, so `ALTER TABLE` from DocType sync works at runtime).
 
-### systemd
-```ini
-[Unit]
-Description=rweb
-After=network.target
-
-[Service]
-Type=simple
-User=rweb
-WorkingDirectory=/opt/rweb
-ExecStart=/opt/rweb/rweb-cli start
-Restart=always
-Environment=RWEB_ENV=production
-
-[Install]
-WantedBy=multi-user.target
+### Documents — `/api/resource/{doctype}`
+```
+GET    /{doctype}                 list (?filters=&limit=&offset=&order_by=)
+POST   /{doctype}                 create  (autoname applied)
+GET    /{doctype}/{name}          read
+PUT    /{doctype}/{name}          update  (PATCH too)
+DELETE /{doctype}/{name}          soft-delete
+POST   /{doctype}/{name}/submit   submit  (docstatus 0→1)
+POST   /{doctype}/{name}/cancel   cancel  (1→2)
+POST   /{doctype}/{name}/amend    amend   (2→new draft 0)
+POST   /{doctype}/{name}/rename   {new_name}
+GET    /{doctype}/{name}/versions change history
 ```
 
-### Environment
-- `RWEB_ENV` — `development` | `production` | `test`
-- `RWEB_SITE` — active site name (multi-tenancy)
-- `LOCO_CONFIG` — override config path
-- DB path configured in `config/*.yaml`
+### Whitelisted methods — `/api/method/{method}` (Frappe-style)
+`GET` or `POST`, args via query string or JSON body. Responses are `{"message": ...}`.
+```
+frappe.ping                     → "pong"                (no auth)
+frappe.auth.get_logged_user     → email
+frappe.utils.now                → "YYYY-MM-DD HH:MM:SS"
+frappe.client.get_list          ?doctype=&fields=&filters=&limit_start=&limit_page_length=
+frappe.client.get_count         ?doctype=&filters=
+frappe.client.get               ?doctype=&name=
+frappe.client.insert            {"doc": {...}}
+frappe.client.set_value         {"doctype","name","fieldname","value"}
+frappe.client.submit / cancel   ?doctype=&name=
+frappe.client.rename_doc        {"doctype","old_name","new_name"}
+frappe.client.delete            {"doctype","name"}
+```
+
+### Dev processes — `/api/dev` (full variant only)
+Gated to Administrator / System Manager; disable with `RWEB_PROCESS_CONTROL=off`.
+```
+GET    /processes              list (pid, status, exit_code, started_at, log tail)
+POST   /processes              {id, command, cwd?} start a child process
+POST   /processes/{id}/stop    stop the tree
+GET    /processes/{id}/logs    log buffer (last 2000 lines)
+DELETE /processes/{id}         forget entry
+```
+This is how you start/stop the rest of a full-stack app (Vite, workers, site builds)
+from the backend UI, without a terminal. The Desk has a **Dev** page for exactly this:
+start a command, watch streamed logs, stop the process tree, remove the entry.
+
+## Environment
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `RWEB_DB` | `data/app.db` | Turso database file |
+| `RWEB_DB_POOL` | `8` | Turso connection pool size |
+| `RWEB_ADMIN_EMAIL` / `RWEB_ADMIN_PASSWORD` | `admin@example.com` / `admin` | Seed admin |
+| `RWEB_WORKDIR` | cwd | Base directory for dev processes |
+| `RWEB_PROCESS_CONTROL` | on | Set `off` to disable the process supervisor |
+| `RWEB_WEB_ROOT` | — | `rweb-web` only: directory to serve |
+| `RWEB_WEB_SPA` | off | `rweb-web` only: SPA fallback to `index.html` |
+| `RWEB_WEB_BINDING` / `PORT` | `0.0.0.0` / `8080` | `rweb-web` only |
+
+Loco config (`config/*.yaml`) holds framework/auth DB settings; set `PORT`,
+`LOG_LEVEL`, `LOCO_CONFIG` as usual.
 
 ## Source layout
 
 ```
 src/
-├── app.rs            Hooks wiring: after_context (TursoDb + registry), initializers, routes
-├── doctype.rs        DocType / Field / FieldType / DocPerm / Document + table mgmt + seeds
-├── service.rs        CRUD: validate, coerce, create/get/list/update/delete/restore
-├── permissions.rs    has_permission, mask_document, read_permlevel
-├── turso_db.rs       TursoDb: connect, execute, query, last_insert_id, cacheflush
-├── shared.rs         turso_db(ctx), registry(ctx)
-├── admin.rs          /admin serving admin.html
-├── frontend.rs       / → /admin redirect
+├── app.rs               Hooks: after_context (TursoDb + registry + ProcessManager), routes, workers
+├── doctype.rs           DocType / DocField / DocPerm / FieldType / Document
+├── document_service.rs  validated CRUD: validate_and_coerce, create/get/list/update/delete, lifecycle
+├── permissions.rs       access()/check(): role + permlevel + if_owner
+├── naming.rs            autoname, naming series (tabSeries)
+├── turso_db.rs          TursoDb: connect, execute, query, pool, path
+├── admin.rs             embeds web/dist, serves /admin (SPA fallback)
+├── frontend.rs          / → /admin redirect, API 404s, catch-all
+├── devtools.rs          [full] process supervisor + log buffers
 ├── controllers/
-│   ├── auth.rs       scaffold auth
-│   ├── health.rs     /api/health
-│   ├── doctype.rs    /api/doctype
-│   ├── document.rs   /api/document
-│   └── site.rs       /api/site
-├── initializers/doctype.rs   DocTypeInitializer: seed, _doctypes, _versions, _series, user_roles
-├── models/           Sea-ORM users model (framework layer)
+│   ├── auth.rs          /api/auth/* (Loco JWT)
+│   ├── health.rs        /api/health
+│   ├── doctype.rs       /api/doctype
+│   └── resource.rs      /api/resource/{doctype}
+├── initializers/doctype.rs  bootstrap tables, seed DocTypes, ensure_admin
+├── workers/             [full] background download worker
 └── ...
-admin.html            polished Frappe-styled Desk UI
-migration/            Sea-ORM migrations (framework DB only)
-config/               Loco YAML config
+
+crates/
+├── sea-orm-turso/       SeaORM adapter for Turso: MVCC, pool, transactions, retry hint
+└── rweb-web/            tiny static site host (tiny_http, std only)
+
+web/                     Vue 3 + TS + Vite + Tailwind Desk (built into web/dist, embedded)
+migration/               SeaORM migrations (framework DB only)
+config/                  Loco YAML config
 ```
 
-## Key design decisions
+## Design decisions
 
-- **Reuse concept, don't port**: not porting frappe-rs. Runtime doctypes → dynamic tables → generic CRUD. No pybridge, no desk SPA rebuild, no bench CLI parity.
-- **Dual DB**: Loco `ctx.db` for framework/auth; Turso for user doctypes. Never cross silently.
-- **MVCC opt-in, WAL default.** No SeaORM in the doctype data path; raw Turso SQL.
-- **Soft delete** (trash) + restore + permanent delete. `_versions` table for change history. `_series` naming series.
-- **Minimal resource**: no external services, lazy/modular, single binary. No recompilation for schema changes.
+- **DocTypes are data, not code.** Runtime schema changes are DDL at save time.
+  No codegen, no rebuild, no restart.
+- **Two databases, never crossed silently.** Loco `ctx.db` (SeaORM) holds users
+  and framework auth. Turso holds user DocType data (raw SQL, no SeaORM in the
+  hot path). MVCC is opt-in with WAL fallback.
+- **Transactions that mean it.** Commit/rollback are real; dropped transactions
+  roll back off the hot path. `BEGIN CONCURRENT` lets readers and writers overlap.
+- **One binary.** Desk bundle is `include_dir!`-ed. Embedded DB. No external
+  services required for Lite; Full adds only a supervised child-process runner.
+- **Small by default.** The web variant doesn't link tokio at all; the tiny profile
+  targets <1 MB so a marketing site costs almost nothing to host.
 
-## Context for contributors / agents
+## Known gaps
 
-This app was rebuilt from a Loco scaffold. The full history of design decisions, bug fixes, and Frappe parity analysis lives in `AGENTS.md` at `AGENTS.md` in this repo (and the broader project log in the parent `AGENTS.md`). Key proven patterns:
-
-- `Document` derefs to `BTreeMap<String, Value>`; iterate `.iter()`.
-- `DocTypeRegistry` uses `RwLock<HashMap>`; `.read()/.write().unwrap()`.
-- `TursoDb` is `Clone` (Arc conn); `conn.cacheflush()` after every mutation.
-- `sql_type()` is on `FieldType`, not `Field`. `FieldType::Checkbox`, not `Check`.
-- `not_nullable` field on `Field`. `quote_ident` every identifier.
-- Human field names `^[A-Za-z][A-Za-z0-9_ ]{0,63}$`; SQL-quoted.
-- Turso (libsql fork) needs `conn.cacheflush()`. `params_from_iter`.
-- `PRAGMA table_info` to migrate columns; `ALTER TABLE ADD COLUMN`.
-- Error reading order: `message`, `error`, `description`, `_server_messages`.
-- Page JS in Frappe needs `clear-cache`; here it's pure REST + admin.html.
+- Embedded QuickJS for server/client scripts is planned.
+- `PRAGMA foreign_keys` and link-field integrity checks are advisory (validation
+  at write time, not enforced constraints).
+- Password change / reset mail delivery uses the scaffolded Loco mailers; SMTP
+  needs configuring in `config/`.

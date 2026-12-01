@@ -1,0 +1,2508 @@
+use std::collections::HashMap;
+use std::time::Duration;
+
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime};
+use sea_orm::{
+    ConnectionTrait, DbBackend, QueryResult, Statement, TransactionSession, TransactionTrait, Value,
+};
+use sea_orm_turso::{TursoConnection, TursoTransaction};
+use serde_json::{json, Map, Value as Json};
+
+use crate::doctype::{quote_ident, table_name, DocField, DocType, DocTypeRegistry, Document};
+use crate::error::{EngineError, EngineResult};
+use crate::naming::{self, now_str};
+use crate::permissions::{self, Action, UserContext};
+
+const MAX_RETRIES: usize = 6;
+const DEFAULT_LIMIT: i64 = 20;
+const MAX_LIMIT: i64 = 500;
+
+#[derive(Debug, Clone)]
+pub struct ListOptions {
+    pub limit_start: i64,
+    pub limit: i64,
+    pub order_by: String,
+    pub fields: Vec<String>,
+    pub filters: Json,
+}
+
+impl Default for ListOptions {
+    fn default() -> Self {
+        Self {
+            limit_start: 0,
+            limit: DEFAULT_LIMIT,
+            order_by: String::new(),
+            fields: Vec::new(),
+            filters: Json::Null,
+        }
+    }
+}
+
+impl ListOptions {
+    pub fn from_query(query: &HashMap<String, String>) -> EngineResult<Self> {
+        let mut options = Self::default();
+        if let Some(value) = query.get("limit_start") {
+            options.limit_start = value.trim().parse().unwrap_or(0).max(0);
+        }
+        if let Some(value) = query.get("limit_page_length").or_else(|| query.get("limit")) {
+            options.limit = value.trim().parse().unwrap_or(DEFAULT_LIMIT);
+        }
+        if let Some(value) = query.get("order_by") {
+            options.order_by = value.clone();
+        }
+        if let Some(value) = query.get("fields") {
+            options.fields = parse_fields(value);
+        }
+        if let Some(raw) = query.get("filters") {
+            let raw = raw.trim();
+            if !raw.is_empty() {
+                options.filters = serde_json::from_str(raw).map_err(|err| {
+                    EngineError::Validation(format!("Invalid filters parameter: {err}"))
+                })?;
+            }
+        }
+        Ok(options)
+    }
+}
+
+fn parse_fields(raw: &str) -> Vec<String> {
+    if let Ok(Json::Array(items)) = serde_json::from_str::<Json>(raw) {
+        return items
+            .iter()
+            .filter_map(Json::as_str)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    raw.split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+pub fn meta(registry: &DocTypeRegistry, name: &str) -> EngineResult<DocType> {
+    registry
+        .get(name)
+        .ok_or_else(|| EngineError::NotFound(format!("DocType '{name}' not found")))
+}
+
+async fn backoff(attempt: usize) {
+    tokio::time::sleep(Duration::from_millis(5 * (attempt as u64 + 1))).await;
+}
+
+// ---------------------------------------------------------------------------
+// Write operations
+// ---------------------------------------------------------------------------
+
+pub async fn create(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    doc: Document,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    let dt = meta(registry, doctype)?;
+    if dt.istable {
+        return Err(EngineError::Validation(format!(
+            "'{}' is a child table; save it through its parent document",
+            dt.name
+        )));
+    }
+    let mut last: Option<EngineError> = None;
+    for attempt in 0..MAX_RETRIES {
+        let tx = db.begin().await?;
+        match create_in_tx(&tx, registry, &dt, &doc, user).await {
+            Ok(result) => match tx.commit().await {
+                Ok(()) => return Ok(result),
+                Err(err) => {
+                    let err = EngineError::from(err);
+                    if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                        last = Some(err);
+                        backoff(attempt).await;
+                        continue;
+                    }
+                    return Err(err);
+                }
+            },
+            Err(err) => {
+                let _ = tx.rollback().await;
+                if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                    last = Some(err);
+                    backoff(attempt).await;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| EngineError::Validation("Could not save the document".into())))
+}
+
+async fn create_in_tx(
+    tx: &TursoTransaction,
+    registry: &DocTypeRegistry,
+    dt: &DocType,
+    doc: &Document,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    permissions::check(dt, user, Action::Create, 0, None).map_err(EngineError::Permission)?;
+
+    let requested = doc
+        .name()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(name) = &requested {
+        validate_name(name)?;
+    }
+
+    let mut data = Map::new();
+    for (key, value) in &doc.data {
+        if is_standard_property(key) {
+            continue;
+        }
+        if key == "amended_from" {
+            data.insert(key.clone(), value.clone());
+            continue;
+        }
+        if dt.field(key).is_some() {
+            data.insert(key.clone(), value.clone());
+        }
+    }
+    apply_defaults(dt, &mut data, user);
+
+    let name = match requested {
+        Some(name) => name,
+        None => naming::make_name(tx, dt, &mut data).await?,
+    };
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err(EngineError::Validation("Document name is empty".into()));
+    }
+
+    let now = now_str();
+    data.insert("doctype".to_string(), Json::String(dt.name.clone()));
+    data.insert("name".to_string(), Json::String(name.clone()));
+    data.insert("creation".to_string(), Json::String(now.clone()));
+    data.insert("modified".to_string(), Json::String(now.clone()));
+    data.insert("modified_by".to_string(), Json::String(user.email.clone()));
+    data.insert("owner".to_string(), Json::String(user.email.clone()));
+    data.insert("docstatus".to_string(), json!(0));
+    data.insert("idx".to_string(), json!(0));
+
+    validate_and_coerce(tx, registry, dt, &mut data, Some(&name)).await?;
+    insert_row(tx, dt, &data).await?;
+    save_children(tx, registry, dt, &mut data, user, &now).await?;
+
+    write_version(
+        tx,
+        &dt.name,
+        &name,
+        "create",
+        user,
+        json!({ "added": [[dt.name, name.clone()]] }),
+    )
+    .await?;
+
+    Ok(Document::from(data))
+}
+
+pub async fn update(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    patch: Document,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    let dt = meta(registry, doctype)?;
+    if dt.issingle {
+        return save_single(db, registry, &dt, patch, user).await;
+    }
+    if dt.istable {
+        return Err(EngineError::Validation(format!(
+            "'{}' is a child table; edit it through its parent document",
+            dt.name
+        )));
+    }
+
+    let mut last: Option<EngineError> = None;
+    for attempt in 0..MAX_RETRIES {
+        let tx = db.begin().await?;
+        let result = update_in_tx(&tx, registry, &dt, name, &patch, user).await;
+        match result {
+            Ok(()) => match tx.commit().await {
+                Ok(()) => return get(db, registry, doctype, name, user).await,
+                Err(err) => {
+                    let err = EngineError::from(err);
+                    if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                        last = Some(err);
+                        backoff(attempt).await;
+                        continue;
+                    }
+                    return Err(err);
+                }
+            },
+            Err(err) => {
+                let _ = tx.rollback().await;
+                if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                    last = Some(err);
+                    backoff(attempt).await;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| EngineError::Validation("Could not save the document".into())))
+}
+
+async fn update_in_tx(
+    tx: &TursoTransaction,
+    registry: &DocTypeRegistry,
+    dt: &DocType,
+    name: &str,
+    patch: &Document,
+    user: &UserContext,
+) -> EngineResult<()> {
+    let old = fetch_full(tx, dt, name)
+        .await?
+        .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
+    let owner = map_str(&old, "owner");
+    permissions::check(dt, user, Action::Write, 0, Some(&owner)).map_err(EngineError::Permission)?;
+
+    let docstatus = map_i64(&old, "docstatus");
+    if docstatus == 2 {
+        return Err(EngineError::Validation(
+            "Cancelled documents cannot be modified".into(),
+        ));
+    }
+
+    let mut data = old.clone();
+    let mut touched_tables: Vec<String> = Vec::new();
+
+    for (key, value) in &patch.data {
+        if is_standard_property(key) || key == "amended_from" {
+            continue;
+        }
+        let Some(field) = dt.field(key) else { continue };
+        if !permissions::can_write_field(dt, user, Some(&owner), field) {
+            return Err(EngineError::Permission(format!(
+                "Not permitted to edit {}",
+                field.label_or_name()
+            )));
+        }
+        if field.is_table() {
+            touched_tables.push(key.clone());
+        }
+        if docstatus == 1 && !field.allow_on_submit {
+            if field.is_table() {
+                return Err(EngineError::Validation(format!(
+                    "Cannot change {} after submit",
+                    field.label_or_name()
+                )));
+            }
+            if !loose_eq(data.get(key), Some(value)) {
+                return Err(EngineError::Validation(format!(
+                    "Cannot change {} after submit",
+                    field.label_or_name()
+                )));
+            }
+        }
+        if field.set_only_once
+            && data
+                .get(key)
+                .map(|v| !is_empty_value(v))
+                .unwrap_or(false)
+            && !is_empty_value(value)
+            && !loose_eq(data.get(key), Some(value))
+        {
+            return Err(EngineError::Validation(format!(
+                "{} can only be set once",
+                field.label_or_name()
+            )));
+        }
+        if is_empty_value(value) {
+            data.remove(key);
+        } else {
+            data.insert(key.clone(), value.clone());
+        }
+    }
+
+    let now = now_str();
+    data.insert("modified".to_string(), Json::String(now.clone()));
+    data.insert("modified_by".to_string(), Json::String(user.email.clone()));
+
+    validate_and_coerce(tx, registry, dt, &mut data, Some(name)).await?;
+    update_row(tx, dt, name, &data).await?;
+
+    if !touched_tables.is_empty() {
+        save_children_fields(tx, registry, dt, &mut data, user, &now, &touched_tables).await?;
+    }
+
+    let mut changes: Vec<Json> = Vec::new();
+    for field in dt.data_fields() {
+        let old_value = old.get(&field.fieldname);
+        let new_value = data.get(&field.fieldname);
+        if !loose_eq(old_value, new_value) {
+            changes.push(json!([
+                field.fieldname,
+                old_value.cloned().unwrap_or(Json::Null),
+                new_value.cloned().unwrap_or(Json::Null)
+            ]));
+        }
+    }
+    if !changes.is_empty() {
+        write_version(
+            tx,
+            &dt.name,
+            name,
+            "update",
+            user,
+            json!({ "changed": changes }),
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
+pub async fn save_single(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    dt: &DocType,
+    patch: Document,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    if !dt.issingle {
+        return Err(EngineError::Validation(format!(
+            "{} is not a Single DocType",
+            dt.name
+        )));
+    }
+
+    let mut last: Option<EngineError> = None;
+    for attempt in 0..MAX_RETRIES {
+        let tx = db.begin().await?;
+        let result = save_single_in_tx(&tx, registry, dt, &patch, user).await;
+        match result {
+            Ok(()) => match tx.commit().await {
+                Ok(()) => return get_single(db, dt, user).await,
+                Err(err) => {
+                    let err = EngineError::from(err);
+                    if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                        last = Some(err);
+                        backoff(attempt).await;
+                        continue;
+                    }
+                    return Err(err);
+                }
+            },
+            Err(err) => {
+                let _ = tx.rollback().await;
+                if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                    last = Some(err);
+                    backoff(attempt).await;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| EngineError::Validation("Could not save the document".into())))
+}
+
+async fn save_single_in_tx(
+    tx: &TursoTransaction,
+    registry: &DocTypeRegistry,
+    dt: &DocType,
+    patch: &Document,
+    user: &UserContext,
+) -> EngineResult<()> {
+    permissions::check(dt, user, Action::Write, 0, None).map_err(EngineError::Permission)?;
+
+    let mut data = Map::new();
+    data.insert("doctype".to_string(), Json::String(dt.name.clone()));
+    data.insert("name".to_string(), Json::String(dt.name.clone()));
+    apply_defaults(dt, &mut data, user);
+
+    let rows = tx
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT \"fieldname\", \"value\" FROM \"tabSingles\" WHERE \"doctype\" = ?",
+            [Value::String(Some(dt.name.clone()))],
+        ))
+        .await?;
+    for row in &rows {
+        let Some(fieldname) = col_string(row, "fieldname") else { continue };
+        let Some(field) = dt.field(&fieldname) else { continue };
+        if let Some(value) = col_string(row, "value") {
+            data.insert(fieldname, coerce_from_text(field, &value));
+        }
+    }
+
+    for (key, value) in &patch.data {
+        if is_standard_property(key) {
+            continue;
+        }
+        if dt.field(key).is_some() {
+            if is_empty_value(value) {
+                data.remove(key);
+            } else {
+                data.insert(key.clone(), value.clone());
+            }
+        }
+    }
+
+    validate_and_coerce(tx, registry, dt, &mut data, None).await?;
+
+    for field in dt.data_fields() {
+        if field.is_virtual {
+            continue;
+        }
+        let Some(value) = data.get(&field.fieldname) else { continue };
+        if value.is_null() {
+            continue;
+        }
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO \"tabSingles\" (\"doctype\", \"fieldname\", \"value\") VALUES (?, ?, ?) \
+             ON CONFLICT(\"doctype\", \"fieldname\") DO UPDATE SET \"value\" = excluded.\"value\"",
+            [
+                Value::String(Some(dt.name.clone())),
+                Value::String(Some(field.fieldname.clone())),
+                Value::String(Some(as_text(value))),
+            ],
+        ))
+        .await?;
+    }
+
+    write_version(
+        tx,
+        &dt.name,
+        &dt.name,
+        "save",
+        user,
+        json!({ "changed": [[dt.name, dt.name]] }),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn delete(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    user: &UserContext,
+) -> EngineResult<()> {
+    let dt = meta(registry, doctype)?;
+    if dt.issingle {
+        return Err(EngineError::Validation(
+            "Single DocTypes cannot be deleted".into(),
+        ));
+    }
+
+    let mut last: Option<EngineError> = None;
+    for attempt in 0..MAX_RETRIES {
+        let tx = db.begin().await?;
+        let result = delete_in_tx(&tx, &dt, name, user).await;
+        match result {
+            Ok(()) => match tx.commit().await {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    let err = EngineError::from(err);
+                    if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                        last = Some(err);
+                        backoff(attempt).await;
+                        continue;
+                    }
+                    return Err(err);
+                }
+            },
+            Err(err) => {
+                let _ = tx.rollback().await;
+                if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                    last = Some(err);
+                    backoff(attempt).await;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| EngineError::Validation("Could not delete the document".into())))
+}
+
+async fn delete_in_tx(
+    tx: &TursoTransaction,
+    dt: &DocType,
+    name: &str,
+    user: &UserContext,
+) -> EngineResult<()> {
+    let old = fetch_full(tx, dt, name)
+        .await?
+        .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
+    let owner = map_str(&old, "owner");
+    permissions::check(dt, user, Action::Delete, 0, Some(&owner)).map_err(EngineError::Permission)?;
+
+    if map_i64(&old, "docstatus") != 0 {
+        return Err(EngineError::Validation(
+            "Only draft documents can be deleted; cancel this document first".into(),
+        ));
+    }
+
+    for field in dt.table_fields() {
+        if !field.options.trim().is_empty() {
+            delete_children(tx, field.options.trim(), name).await?;
+        }
+    }
+
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        format!("DELETE FROM {} WHERE \"name\" = ?", quote_ident(&dt.table())),
+        [Value::String(Some(name.to_string()))],
+    ))
+    .await?;
+
+    write_version(
+        tx,
+        &dt.name,
+        name,
+        "delete",
+        user,
+        json!({ "removed": [[dt.name, name]] }),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn submit(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    set_docstatus(db, registry, doctype, name, 1, Action::Submit, "submit", user).await
+}
+
+pub async fn cancel(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    set_docstatus(db, registry, doctype, name, 2, Action::Cancel, "cancel", user).await
+}
+
+async fn set_docstatus(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    target: i64,
+    action: Action,
+    label: &str,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    let dt = meta(registry, doctype)?;
+    if !dt.is_submittable {
+        return Err(EngineError::Validation(format!(
+            "{} is not a submittable DocType",
+            dt.name
+        )));
+    }
+
+    let mut last: Option<EngineError> = None;
+    for attempt in 0..MAX_RETRIES {
+        let tx = db.begin().await?;
+        let result = set_docstatus_in_tx(&tx, &dt, name, target, action, label, user).await;
+        match result {
+            Ok(()) => match tx.commit().await {
+                Ok(()) => return get(db, registry, doctype, name, user).await,
+                Err(err) => {
+                    let err = EngineError::from(err);
+                    if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                        last = Some(err);
+                        backoff(attempt).await;
+                        continue;
+                    }
+                    return Err(err);
+                }
+            },
+            Err(err) => {
+                let _ = tx.rollback().await;
+                if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                    last = Some(err);
+                    backoff(attempt).await;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| EngineError::Validation("Could not update the document".into())))
+}
+
+async fn set_docstatus_in_tx(
+    tx: &TursoTransaction,
+    dt: &DocType,
+    name: &str,
+    target: i64,
+    action: Action,
+    label: &str,
+    user: &UserContext,
+) -> EngineResult<()> {
+    let old = fetch_full(tx, dt, name)
+        .await?
+        .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
+    let owner = map_str(&old, "owner");
+    permissions::check(dt, user, action, 0, Some(&owner)).map_err(EngineError::Permission)?;
+
+    let current = map_i64(&old, "docstatus");
+    let expected = if target == 1 { 0 } else { 1 };
+    if current != expected {
+        return Err(EngineError::Validation(format!(
+            "Cannot {label} {} {} in its current state",
+            dt.name, name
+        )));
+    }
+
+    let now = now_str();
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        format!(
+            "UPDATE {} SET \"docstatus\" = ?, \"modified\" = ?, \"modified_by\" = ? WHERE \"name\" = ?",
+            quote_ident(&dt.table())
+        ),
+        [
+            Value::BigInt(Some(target)),
+            Value::String(Some(now)),
+            Value::String(Some(user.email.clone())),
+            Value::String(Some(name.to_string())),
+        ],
+    ))
+    .await?;
+
+    write_version(
+        tx,
+        &dt.name,
+        name,
+        label,
+        user,
+        json!({ "changed": [[dt.name, name, "docstatus", current, target]] }),
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn amend(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    let dt = meta(registry, doctype)?;
+    if !dt.is_submittable {
+        return Err(EngineError::Validation(format!(
+            "{} is not a submittable DocType",
+            dt.name
+        )));
+    }
+
+    let full = fetch_full(db, &dt, name)
+        .await?
+        .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
+    let owner = map_str(&full, "owner");
+    permissions::check(&dt, user, Action::Amend, 0, Some(&owner))
+        .map_err(EngineError::Permission)?;
+    if map_i64(&full, "docstatus") != 2 {
+        return Err(EngineError::Validation(
+            "Only cancelled documents can be amended".into(),
+        ));
+    }
+
+    let mut data = Map::new();
+    for field in dt.data_fields() {
+        if field.no_copy || field.is_virtual {
+            continue;
+        }
+        if let Some(value) = full.get(&field.fieldname) {
+            data.insert(field.fieldname.clone(), value.clone());
+        }
+    }
+    for field in dt.table_fields() {
+        if field.no_copy {
+            continue;
+        }
+        if let Some(child) = registry.get(field.options.trim()) {
+            let rows = load_child_rows(db, &child, name, &field.fieldname, None, None).await?;
+            let mut copied = Vec::new();
+            for row in rows {
+                let Json::Object(mut map) = row else { continue };
+                map.remove("name");
+                map.remove("idx");
+                map.remove("parent");
+                map.remove("parenttype");
+                map.remove("parentfield");
+                map.remove("docstatus");
+                map.remove("doctype");
+                for key in map.keys().cloned().collect::<Vec<_>>() {
+                    if child.field(&key).map(|f| f.no_copy).unwrap_or(false) {
+                        map.remove(&key);
+                    }
+                }
+                copied.push(Json::Object(map));
+            }
+            data.insert(field.fieldname.clone(), Json::Array(copied));
+        }
+    }
+    data.insert("amended_from".to_string(), Json::String(name.to_string()));
+
+    create(db, registry, doctype, Document::from(data), user).await
+}
+
+pub async fn rename(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    new_name: &str,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    let dt = meta(registry, doctype)?;
+    if !dt.allow_rename {
+        return Err(EngineError::Validation(format!(
+            "Renaming {} is not allowed",
+            dt.name
+        )));
+    }
+    let new_name = new_name.trim();
+    validate_name(new_name)?;
+    if new_name == name {
+        return get(db, registry, doctype, name, user).await;
+    }
+
+    let mut last: Option<EngineError> = None;
+    for attempt in 0..MAX_RETRIES {
+        let tx = db.begin().await?;
+        let result = rename_in_tx(&tx, &dt, name, new_name, user).await;
+        match result {
+            Ok(()) => match tx.commit().await {
+                Ok(()) => return get(db, registry, doctype, new_name, user).await,
+                Err(err) => {
+                    let err = EngineError::from(err);
+                    if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                        last = Some(err);
+                        backoff(attempt).await;
+                        continue;
+                    }
+                    return Err(err);
+                }
+            },
+            Err(err) => {
+                let _ = tx.rollback().await;
+                if err.is_retryable() && attempt + 1 < MAX_RETRIES {
+                    last = Some(err);
+                    backoff(attempt).await;
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| EngineError::Validation("Could not rename the document".into())))
+}
+
+async fn rename_in_tx(
+    tx: &TursoTransaction,
+    dt: &DocType,
+    name: &str,
+    new_name: &str,
+    user: &UserContext,
+) -> EngineResult<()> {
+    let old = fetch_full(tx, dt, name)
+        .await?
+        .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
+    let owner = map_str(&old, "owner");
+    permissions::check(dt, user, Action::Write, 0, Some(&owner)).map_err(EngineError::Permission)?;
+
+    if fetch_full(tx, dt, new_name).await?.is_some() {
+        return Err(EngineError::Validation(format!(
+            "{} {} already exists",
+            dt.name, new_name
+        )));
+    }
+
+    let now = now_str();
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        format!(
+            "UPDATE {} SET \"name\" = ?, \"modified\" = ?, \"modified_by\" = ? WHERE \"name\" = ?",
+            quote_ident(&dt.table())
+        ),
+        [
+            Value::String(Some(new_name.to_string())),
+            Value::String(Some(now)),
+            Value::String(Some(user.email.clone())),
+            Value::String(Some(name.to_string())),
+        ],
+    ))
+    .await?;
+
+    for field in dt.table_fields() {
+        if field.options.trim().is_empty() {
+            continue;
+        }
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!(
+                "UPDATE {} SET \"parent\" = ? WHERE \"parenttype\" = ? AND \"parent\" = ?",
+                quote_ident(&table_name(field.options.trim()))
+            ),
+            [
+                Value::String(Some(new_name.to_string())),
+                Value::String(Some(dt.name.clone())),
+                Value::String(Some(name.to_string())),
+            ],
+        ))
+        .await?;
+    }
+
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE \"tabVersion\" SET \"docname\" = ? WHERE \"ref_doctype\" = ? AND \"docname\" = ?",
+        [
+            Value::String(Some(new_name.to_string())),
+            Value::String(Some(dt.name.clone())),
+            Value::String(Some(name.to_string())),
+        ],
+    ))
+    .await?;
+
+    write_version(
+        tx,
+        &dt.name,
+        new_name,
+        "rename",
+        user,
+        json!({ "changed": [[dt.name, "name", name, new_name]] }),
+    )
+    .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Read operations
+// ---------------------------------------------------------------------------
+
+pub async fn get(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    let dt = meta(registry, doctype)?;
+    if dt.issingle {
+        return get_single(db, &dt, user).await;
+    }
+
+    let data = fetch_full(db, &dt, name)
+        .await?
+        .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
+    let owner = data.get("owner").and_then(Json::as_str).map(str::to_string);
+    permissions::check(&dt, user, Action::Read, 0, owner.as_deref())
+        .map_err(EngineError::Permission)?;
+
+    let mut doc = masked_document(&dt, &data, user, owner.as_deref());
+    let children =
+        load_children(db, registry, &dt, name, owner.as_deref(), user).await?;
+    for (key, value) in children {
+        doc.data.insert(key, value);
+    }
+    Ok(doc)
+}
+
+async fn get_single(
+    db: &TursoConnection,
+    dt: &DocType,
+    user: &UserContext,
+) -> EngineResult<Document> {
+    permissions::check(dt, user, Action::Read, 0, None).map_err(EngineError::Permission)?;
+
+    let mut data = Map::new();
+    data.insert("doctype".to_string(), Json::String(dt.name.clone()));
+    data.insert("name".to_string(), Json::String(dt.name.clone()));
+    apply_defaults(dt, &mut data, user);
+
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT \"fieldname\", \"value\" FROM \"tabSingles\" WHERE \"doctype\" = ?",
+            [Value::String(Some(dt.name.clone()))],
+        ))
+        .await?;
+    for row in &rows {
+        let Some(fieldname) = col_string(row, "fieldname") else { continue };
+        let Some(field) = dt.field(&fieldname) else { continue };
+        if let Some(value) = col_string(row, "value") {
+            data.insert(fieldname, coerce_from_text(field, &value));
+        }
+    }
+    Ok(masked_document(dt, &data, user, None))
+}
+
+pub async fn list(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    user: &UserContext,
+    options: &ListOptions,
+) -> EngineResult<(Vec<Json>, i64)> {
+    let dt = meta(registry, doctype)?;
+    if dt.issingle {
+        let doc = get_single(db, &dt, user).await?;
+        return Ok((vec![doc.as_json()], 1));
+    }
+    if !permissions::can_read(&dt, user) {
+        return Err(EngineError::Permission(format!(
+            "Not permitted to read {}",
+            dt.name
+        )));
+    }
+
+    let owner_scope = permissions::read_restricted_to_owner(&dt, user);
+    let (mut where_sql, mut values) = build_where(&dt, &options.filters)?;
+    if owner_scope {
+        where_sql = if where_sql.is_empty() {
+            "WHERE \"owner\" = ?".to_string()
+        } else {
+            format!("{where_sql} AND \"owner\" = ?")
+        };
+        values.push(Value::String(Some(user.email.clone())));
+    }
+
+    let count_stmt = Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        format!(
+            "SELECT COUNT(*) AS \"total\" FROM {}{}",
+            quote_ident(&dt.table()),
+            where_sql
+        ),
+        values.clone(),
+    );
+    let total = db
+        .query_one_raw(count_stmt)
+        .await?
+        .and_then(|row| row.try_get::<i64>("", "total").ok())
+        .unwrap_or(0);
+
+    let field_owner = if owner_scope {
+        Some(user.email.as_str())
+    } else {
+        None
+    };
+    let columns = select_columns(&dt, &options.fields, user, field_owner);
+    let order = order_clause(&dt, &options.order_by);
+    let limit = if options.limit <= 0 {
+        DEFAULT_LIMIT
+    } else {
+        options.limit.min(MAX_LIMIT)
+    };
+    let offset = options.limit_start.max(0);
+
+    let sql = format!(
+        "SELECT {} FROM {} {} ORDER BY {} LIMIT ? OFFSET ?",
+        columns
+            .iter()
+            .map(|c| quote_ident(c))
+            .collect::<Vec<_>>()
+            .join(", "),
+        quote_ident(&dt.table()),
+        where_sql,
+        order
+    );
+    values.push(Value::BigInt(Some(limit)));
+    values.push(Value::BigInt(Some(offset)));
+
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            sql,
+            values,
+        ))
+        .await?;
+
+    let docs: Vec<Json> = rows
+        .iter()
+        .map(|row| row_to_list_json(&dt, row, &columns))
+        .collect();
+    Ok((docs, total))
+}
+
+pub async fn versions(
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    user: &UserContext,
+) -> EngineResult<Vec<Json>> {
+    let dt = meta(registry, doctype)?;
+    let full = fetch_full(db, &dt, name)
+        .await?
+        .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
+    let owner = map_str(&full, "owner");
+    permissions::check(&dt, user, Action::Read, 0, Some(&owner))
+        .map_err(EngineError::Permission)?;
+
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT \"name\", \"owner\", \"creation\", \"data\" FROM \"tabVersion\" \
+             WHERE \"ref_doctype\" = ? AND \"docname\" = ? ORDER BY \"creation\" DESC LIMIT 50",
+            [
+                Value::String(Some(dt.name.clone())),
+                Value::String(Some(name.to_string())),
+            ],
+        ))
+        .await?;
+
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let data = col_string(row, "data")
+                .map(|raw| serde_json::from_str::<Json>(&raw).unwrap_or(Json::String(raw)))
+                .unwrap_or(Json::Null);
+            json!({
+                "name": col_string(row, "name"),
+                "owner": col_string(row, "owner"),
+                "creation": col_string(row, "creation"),
+                "data": data,
+            })
+        })
+        .collect())
+}
+
+// ---------------------------------------------------------------------------
+// Validation, coercion and defaults
+// ---------------------------------------------------------------------------
+
+fn is_standard_property(key: &str) -> bool {
+    matches!(
+        key,
+        "doctype"
+            | "name"
+            | "creation"
+            | "modified"
+            | "modified_by"
+            | "owner"
+            | "docstatus"
+            | "idx"
+            | "parent"
+            | "parenttype"
+            | "parentfield"
+            | "_user_tags"
+            | "_comments"
+            | "_assign"
+            | "_liked_by"
+            | "_seen"
+    )
+}
+
+fn is_standard_field(name: &str) -> bool {
+    matches!(
+        name,
+        "name" | "creation" | "modified" | "modified_by" | "owner" | "docstatus" | "idx"
+    )
+}
+
+fn validate_name(name: &str) -> EngineResult<()> {
+    if name.is_empty() {
+        return Err(EngineError::Validation(
+            "Document name cannot be empty".into(),
+        ));
+    }
+    if name.trim() != name {
+        return Err(EngineError::Validation(
+            "Document name cannot start or end with spaces".into(),
+        ));
+    }
+    if name.chars().count() > 140 {
+        return Err(EngineError::Validation(
+            "Document name is too long (max 140 characters)".into(),
+        ));
+    }
+    if name
+        .chars()
+        .any(|c| c.is_control() || c == '/' || c == '\\')
+    {
+        return Err(EngineError::Validation(
+            "Document name contains invalid characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn apply_defaults(dt: &DocType, data: &mut Map<String, Json>, user: &UserContext) {
+    for field in dt.fields.iter() {
+        if !field.is_data() || field.is_virtual {
+            continue;
+        }
+        let has_value = data
+            .get(&field.fieldname)
+            .map(|v| !is_empty_value(v))
+            .unwrap_or(false);
+        if has_value {
+            continue;
+        }
+        let mut value: Option<Json> = None;
+        if let Some(default) = &field.default {
+            match default {
+                Json::String(s) if s == "__user" => {
+                    value = Some(Json::String(user.email.clone()));
+                }
+                Json::String(s) if s.is_empty() => {}
+                Json::Null => {}
+                other => value = Some(other.clone()),
+            }
+        }
+        if value.is_none() && field.fieldname == "naming_series" && !dt.naming_series.is_empty() {
+            value = Some(Json::String(dt.naming_series.clone()));
+        }
+        if value.is_none() && field.is_check() {
+            value = Some(json!(0));
+        }
+        if let Some(value) = value {
+            data.insert(field.fieldname.clone(), value);
+        }
+    }
+}
+
+async fn validate_and_coerce(
+    tx: &TursoTransaction,
+    registry: &DocTypeRegistry,
+    dt: &DocType,
+    data: &mut Map<String, Json>,
+    current_name: Option<&str>,
+) -> EngineResult<()> {
+    let fields: Vec<DocField> = dt.data_fields().cloned().collect();
+    let tables: Vec<DocField> = dt.table_fields().cloned().collect();
+
+    for field in &fields {
+        if field.is_virtual {
+            continue;
+        }
+        let Some(raw) = data.get(&field.fieldname).cloned() else {
+            continue;
+        };
+        if is_empty_value(&raw) {
+            if field.is_check() {
+                data.insert(field.fieldname.clone(), json!(0));
+            } else {
+                data.remove(&field.fieldname);
+            }
+            continue;
+        }
+        let coerced = coerce_value(field, &raw)?;
+        data.insert(field.fieldname.clone(), coerced);
+    }
+
+    for field in &fields {
+        if field.fetch_from.trim().is_empty() {
+            continue;
+        }
+        if data
+            .get(&field.fieldname)
+            .map(|v| !is_empty_value(v))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if let Some(value) = fetch_linked_value(tx, registry, dt, data, &field.fetch_from).await?
+        {
+            let coerced = coerce_value(field, &value)?;
+            data.insert(field.fieldname.clone(), coerced);
+        }
+    }
+
+    for field in &fields {
+        if !field.reqd {
+            continue;
+        }
+        let missing = data
+            .get(&field.fieldname)
+            .map(is_empty_value)
+            .unwrap_or(true);
+        if missing {
+            return Err(EngineError::Validation(format!(
+                "{} is required",
+                field.label_or_name()
+            )));
+        }
+    }
+
+    for field in &tables {
+        if !field.reqd {
+            continue;
+        }
+        let empty = data
+            .get(&field.fieldname)
+            .and_then(Json::as_array)
+            .map(|rows| rows.is_empty())
+            .unwrap_or(true);
+        if empty {
+            return Err(EngineError::Validation(format!(
+                "{} is required",
+                field.label_or_name()
+            )));
+        }
+    }
+
+    for field in &fields {
+        if !field.unique {
+            continue;
+        }
+        let Some(Json::String(value)) = data.get(&field.fieldname) else {
+            continue;
+        };
+        if value.is_empty() {
+            continue;
+        }
+        let mut sql = format!(
+            "SELECT 1 FROM {} WHERE {} = ?",
+            quote_ident(&dt.table()),
+            quote_ident(&field.fieldname)
+        );
+        let mut values = vec![Value::String(Some(value.clone()))];
+        if let Some(name) = current_name {
+            sql.push_str(" AND \"name\" <> ?");
+            values.push(Value::String(Some(name.to_string())));
+        }
+        sql.push_str(" LIMIT 1");
+        let rows = tx
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+            .await?;
+        if !rows.is_empty() {
+            return Err(EngineError::Validation(format!(
+                "{} '{}' already exists",
+                field.label_or_name(),
+                value
+            )));
+        }
+    }
+
+    for field in &fields {
+        if !field.fieldtype.is_link() {
+            continue;
+        }
+        let Some(Json::String(value)) = data.get(&field.fieldname) else {
+            continue;
+        };
+        if value.is_empty() {
+            continue;
+        }
+        let target = if field.fieldtype.0 == "Dynamic Link" {
+            data.get(&field.options)
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string()
+        } else {
+            field.options.trim().to_string()
+        };
+        if target.is_empty() || registry.get(&target).is_none() {
+            continue;
+        }
+        let rows = tx
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                format!(
+                    "SELECT 1 FROM {} WHERE \"name\" = ? LIMIT 1",
+                    quote_ident(&table_name(&target))
+                ),
+                [Value::String(Some(value.clone()))],
+            ))
+            .await?;
+        if rows.is_empty() {
+            return Err(EngineError::Validation(format!(
+                "Could not find {}: {}",
+                field.label_or_name(),
+                value
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn coerce_value(field: &DocField, value: &Json) -> EngineResult<Json> {
+    let label = field.label_or_name();
+    match field.fieldtype.0.as_str() {
+        "Check" => Ok(json!(if truthy(value) { 1 } else { 0 })),
+        "Int" => {
+            let parsed = to_i64(value).ok_or_else(|| {
+                EngineError::Validation(format!("{label} must be a whole number"))
+            })?;
+            if field.non_negative && parsed < 0 {
+                return Err(EngineError::Validation(format!(
+                    "{label} cannot be negative"
+                )));
+            }
+            Ok(json!(parsed))
+        }
+        "Float" | "Currency" | "Percent" | "Rating" | "Duration" => {
+            let parsed = to_f64(value)
+                .ok_or_else(|| EngineError::Validation(format!("{label} must be a number")))?;
+            if field.non_negative && parsed < 0.0 {
+                return Err(EngineError::Validation(format!(
+                    "{label} cannot be negative"
+                )));
+            }
+            Ok(json!(parsed))
+        }
+        "Date" => Ok(Json::String(normalize_date(&as_text(value), label)?)),
+        "Datetime" => Ok(Json::String(normalize_datetime(&as_text(value), label)?)),
+        "Time" => Ok(Json::String(normalize_time(&as_text(value), label)?)),
+        "Select" => {
+            let text = as_text(value);
+            let options: Vec<&str> = field
+                .options
+                .split('\n')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !options.is_empty() && !options.contains(&text.as_str()) {
+                return Err(EngineError::Validation(format!(
+                    "{label} must be one of: {}",
+                    options.join(", ")
+                )));
+            }
+            Ok(Json::String(text))
+        }
+        "JSON" => match value {
+            Json::String(text) => {
+                serde_json::from_str::<Json>(text).map_err(|_| {
+                    EngineError::Validation(format!("{label} is not valid JSON"))
+                })?;
+                Ok(Json::String(text.clone()))
+            }
+            other => Ok(Json::String(other.to_string())),
+        },
+        _ => match value {
+            Json::String(text) => Ok(Json::String(text.clone())),
+            Json::Number(number) => Ok(Json::String(number.to_string())),
+            Json::Bool(flag) => Ok(Json::String(if *flag { "1" } else { "0" }.to_string())),
+            Json::Null => Ok(Json::Null),
+            other => Err(EngineError::Validation(format!(
+                "{label} must be text (got {})",
+                if other.is_array() { "a list" } else { "an object" }
+            ))),
+        },
+    }
+}
+
+fn is_empty_value(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::String(s) => s.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn truthy(value: &Json) -> bool {
+    match value {
+        Json::Bool(flag) => *flag,
+        Json::Number(number) => number.as_f64().unwrap_or(0.0) != 0.0,
+        Json::String(text) => {
+            let text = text.trim().to_ascii_lowercase();
+            matches!(text.as_str(), "1" | "true" | "yes" | "on")
+        }
+        _ => false,
+    }
+}
+
+fn to_i64(value: &Json) -> Option<i64> {
+    match value {
+        Json::Number(number) => number
+            .as_i64()
+            .or_else(|| number.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)),
+        Json::String(text) => text.trim().parse::<i64>().ok().or_else(|| {
+            text.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|f| f.fract() == 0.0)
+                .map(|f| f as i64)
+        }),
+        Json::Bool(flag) => Some(if *flag { 1 } else { 0 }),
+        _ => None,
+    }
+}
+
+fn to_f64(value: &Json) -> Option<f64> {
+    match value {
+        Json::Number(number) => number.as_f64(),
+        Json::String(text) => text.trim().replace(',', "").parse::<f64>().ok(),
+        Json::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
+        _ => None,
+    }
+}
+
+fn as_text(value: &Json) -> String {
+    match value {
+        Json::String(text) => text.clone(),
+        Json::Number(number) => number.to_string(),
+        Json::Bool(flag) => {
+            if *flag {
+                "1".to_string()
+            } else {
+                "0".to_string()
+            }
+        }
+        Json::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn normalize_date(raw: &str, label: &str) -> EngineResult<String> {
+    let raw = raw.trim();
+    if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return Ok(date.format("%Y-%m-%d").to_string());
+    }
+    if let Some((date_part, _)) = raw.split_once(['T', ' ']) {
+        if let Ok(date) = NaiveDate::parse_from_str(date_part, "%Y-%m-%d") {
+            return Ok(date.format("%Y-%m-%d").to_string());
+        }
+    }
+    Err(EngineError::Validation(format!(
+        "{label} must be a date (YYYY-MM-DD)"
+    )))
+}
+
+fn normalize_datetime(raw: &str, label: &str) -> EngineResult<String> {
+    let raw = raw.trim();
+    for format in [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M",
+    ] {
+        if let Ok(value) = NaiveDateTime::parse_from_str(raw, format) {
+            return Ok(value.format("%Y-%m-%d %H:%M:%S").to_string());
+        }
+    }
+    if let Ok(value) = DateTime::parse_from_rfc3339(raw) {
+        return Ok(value
+            .naive_utc()
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string());
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return Ok(format!("{} 00:00:00", date.format("%Y-%m-%d")));
+    }
+    Err(EngineError::Validation(format!(
+        "{label} must be a date and time (YYYY-MM-DD HH:MM:SS)"
+    )))
+}
+
+fn normalize_time(raw: &str, label: &str) -> EngineResult<String> {
+    let raw = raw.trim();
+    for format in ["%H:%M:%S%.f", "%H:%M:%S", "%H:%M"] {
+        if let Ok(value) = NaiveTime::parse_from_str(raw, format) {
+            return Ok(value.format("%H:%M:%S").to_string());
+        }
+    }
+    Err(EngineError::Validation(format!(
+        "{label} must be a time (HH:MM:SS)"
+    )))
+}
+
+fn coerce_from_text(field: &DocField, text: &str) -> Json {
+    match field.fieldtype.0.as_str() {
+        "Check" => text
+            .trim()
+            .parse::<i64>()
+            .map(|v| json!(if v != 0 { 1 } else { 0 }))
+            .unwrap_or(json!(0)),
+        "Int" => text
+            .trim()
+            .parse::<i64>()
+            .map(|v| json!(v))
+            .unwrap_or_else(|_| Json::String(text.to_string())),
+        "Float" | "Currency" | "Percent" | "Rating" | "Duration" => text
+            .trim()
+            .parse::<f64>()
+            .map(|v| json!(v))
+            .unwrap_or_else(|_| Json::String(text.to_string())),
+        "JSON" => serde_json::from_str(text).unwrap_or_else(|_| Json::String(text.to_string())),
+        _ => Json::String(text.to_string()),
+    }
+}
+
+async fn fetch_linked_value(
+    tx: &TursoTransaction,
+    registry: &DocTypeRegistry,
+    dt: &DocType,
+    data: &Map<String, Json>,
+    fetch_from: &str,
+) -> EngineResult<Option<Json>> {
+    let Some((link_field, source_field)) = fetch_from.split_once('.') else {
+        return Ok(None);
+    };
+    let link_field = link_field.trim();
+    let source_field = source_field
+        .trim()
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let Some(link_meta) = dt.field(link_field) else {
+        return Ok(None);
+    };
+    let Some(Json::String(link_value)) = data.get(link_field) else {
+        return Ok(None);
+    };
+    if link_value.is_empty() {
+        return Ok(None);
+    }
+    let target = if link_meta.fieldtype.0 == "Dynamic Link" {
+        data.get(&link_meta.options)
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_string()
+    } else {
+        link_meta.options.trim().to_string()
+    };
+    if target.is_empty() || registry.get(&target).is_none() || source_field.is_empty() {
+        return Ok(None);
+    }
+    let rows = tx
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!(
+                "SELECT {} FROM {} WHERE \"name\" = ? LIMIT 1",
+                quote_ident(source_field),
+                quote_ident(&table_name(&target))
+            ),
+            [Value::String(Some(link_value.clone()))],
+        ))
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(col_string(row, source_field)
+        .or_else(|| col_i64(row, source_field).map(|v| v.to_string()))
+        .map(Json::String))
+}
+
+// ---------------------------------------------------------------------------
+// SQL builders
+// ---------------------------------------------------------------------------
+
+fn json_to_value(field: &DocField, value: &Json) -> Value {
+    match value {
+        Json::Null => Value::String(None),
+        Json::Bool(flag) => Value::BigInt(Some(if *flag { 1 } else { 0 })),
+        Json::Number(number) => {
+            if field.fieldtype.is_numeric() && !field.is_check() {
+                Value::Double(Some(number.as_f64().unwrap_or(0.0)))
+            } else {
+                Value::BigInt(Some(number.as_i64().unwrap_or(0)))
+            }
+        }
+        Json::String(text) => Value::String(Some(text.clone())),
+        other => Value::String(Some(other.to_string())),
+    }
+}
+
+fn map_str(map: &Map<String, Json>, key: &str) -> String {
+    map.get(key).and_then(Json::as_str).unwrap_or("").to_string()
+}
+
+fn map_i64(map: &Map<String, Json>, key: &str) -> i64 {
+    map.get(key).and_then(Json::as_i64).unwrap_or(0)
+}
+
+async fn insert_row(
+    tx: &TursoTransaction,
+    dt: &DocType,
+    data: &Map<String, Json>,
+) -> EngineResult<()> {
+    let mut columns: Vec<&str> = vec![
+        "name",
+        "creation",
+        "modified",
+        "modified_by",
+        "owner",
+        "docstatus",
+        "idx",
+    ];
+    let mut values = vec![
+        Value::String(Some(map_str(data, "name"))),
+        Value::String(Some(map_str(data, "creation"))),
+        Value::String(Some(map_str(data, "modified"))),
+        Value::String(Some(map_str(data, "modified_by"))),
+        Value::String(Some(map_str(data, "owner"))),
+        Value::BigInt(Some(map_i64(data, "docstatus"))),
+        Value::BigInt(Some(map_i64(data, "idx"))),
+    ];
+
+    for field in dt.data_fields() {
+        if field.is_virtual {
+            continue;
+        }
+        let Some(value) = data.get(&field.fieldname) else {
+            continue;
+        };
+        if value.is_null() {
+            continue;
+        }
+        columns.push(field.fieldname.as_str());
+        values.push(json_to_value(field, value));
+    }
+
+    if dt.is_submittable {
+        if let Some(Json::String(amended_from)) = data.get("amended_from") {
+            columns.push("amended_from");
+            values.push(Value::String(Some(amended_from.clone())));
+        }
+    }
+
+    let sql = format!(
+        "INSERT INTO {} ({}) VALUES ({})",
+        quote_ident(&dt.table()),
+        columns
+            .iter()
+            .map(|c| quote_ident(c))
+            .collect::<Vec<_>>()
+            .join(", "),
+        vec!["?"; columns.len()].join(", ")
+    );
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        sql,
+        values,
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn update_row(
+    tx: &TursoTransaction,
+    dt: &DocType,
+    name: &str,
+    data: &Map<String, Json>,
+) -> EngineResult<()> {
+    let mut assignments: Vec<String> = vec![
+        "\"modified\" = ?".to_string(),
+        "\"modified_by\" = ?".to_string(),
+    ];
+    let mut values = vec![
+        Value::String(Some(map_str(data, "modified"))),
+        Value::String(Some(map_str(data, "modified_by"))),
+    ];
+
+    for field in dt.data_fields() {
+        if field.is_virtual {
+            continue;
+        }
+        assignments.push(format!("{} = ?", quote_ident(&field.fieldname)));
+        match data.get(&field.fieldname) {
+            Some(value) if !value.is_null() => values.push(json_to_value(field, value)),
+            _ => values.push(Value::String(None)),
+        }
+    }
+    values.push(Value::String(Some(name.to_string())));
+
+    let sql = format!(
+        "UPDATE {} SET {} WHERE \"name\" = ?",
+        quote_ident(&dt.table()),
+        assignments.join(", ")
+    );
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        sql,
+        values,
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn save_children(
+    tx: &TursoTransaction,
+    registry: &DocTypeRegistry,
+    dt: &DocType,
+    data: &mut Map<String, Json>,
+    user: &UserContext,
+    now: &str,
+) -> EngineResult<()> {
+    let tables: Vec<String> = dt
+        .table_fields()
+        .map(|f| f.fieldname.clone())
+        .collect();
+    save_children_fields(tx, registry, dt, data, user, now, &tables).await
+}
+
+async fn save_children_fields(
+    tx: &TursoTransaction,
+    registry: &DocTypeRegistry,
+    dt: &DocType,
+    data: &mut Map<String, Json>,
+    user: &UserContext,
+    now: &str,
+    fieldnames: &[String],
+) -> EngineResult<()> {
+    let parent_name = map_str(data, "name");
+    for fieldname in fieldnames {
+        let Some(field) = dt.field(fieldname) else { continue };
+        let Some(value) = data.get(fieldname).cloned() else {
+            continue;
+        };
+        let child_name = field.options.trim();
+        let child = registry.get(child_name).ok_or_else(|| {
+            EngineError::Validation(format!(
+                "Child DocType '{}' referenced by {} is not loaded",
+                child_name,
+                field.label_or_name()
+            ))
+        })?;
+        if !child.istable {
+            return Err(EngineError::Validation(format!(
+                "{} must reference a child DocType (istable)",
+                field.label_or_name()
+            )));
+        }
+
+        delete_children(tx, child_name, &parent_name).await?;
+
+        let rows = match value {
+            Json::Null => {
+                data.insert(fieldname.clone(), Json::Array(Vec::new()));
+                continue;
+            }
+            Json::Array(rows) => rows,
+            _ => {
+                return Err(EngineError::Validation(format!(
+                    "{} must be a list of rows",
+                    field.label_or_name()
+                )))
+            }
+        };
+
+        let mut normalized = Vec::with_capacity(rows.len());
+        for (index, row) in rows.iter().enumerate() {
+            let Json::Object(row_map) = row else {
+                return Err(EngineError::Validation(format!(
+                    "Row {} of {} is not an object",
+                    index + 1,
+                    field.label_or_name()
+                )));
+            };
+            let requested = row_map
+                .get("name")
+                .and_then(Json::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+
+            let mut child_data = Map::new();
+            for (key, value) in row_map {
+                if is_standard_property(key) {
+                    continue;
+                }
+                if child.field(key).is_some() {
+                    child_data.insert(key.clone(), value.clone());
+                }
+            }
+            apply_defaults(&child, &mut child_data, user);
+
+            let row_name = match requested {
+                Some(name) => {
+                    validate_name(&name)?;
+                    name
+                }
+                None => naming::hash_name(),
+            };
+
+            child_data.insert("doctype".to_string(), Json::String(child.name.clone()));
+            child_data.insert("name".to_string(), Json::String(row_name.clone()));
+            child_data.insert("creation".to_string(), Json::String(now.to_string()));
+            child_data.insert("modified".to_string(), Json::String(now.to_string()));
+            child_data.insert("modified_by".to_string(), Json::String(user.email.clone()));
+            child_data.insert("owner".to_string(), Json::String(user.email.clone()));
+            child_data.insert("docstatus".to_string(), json!(0));
+            child_data.insert("idx".to_string(), json!((index + 1) as i64));
+            child_data.insert("parent".to_string(), Json::String(parent_name.clone()));
+            child_data.insert("parenttype".to_string(), Json::String(dt.name.clone()));
+            child_data.insert("parentfield".to_string(), Json::String(fieldname.clone()));
+
+            validate_and_coerce(tx, registry, &child, &mut child_data, Some(&row_name))
+                .await?;
+            insert_child_row(tx, &child, &child_data).await?;
+            normalized.push(Json::Object(child_data));
+        }
+        data.insert(fieldname.clone(), Json::Array(normalized));
+    }
+    Ok(())
+}
+
+async fn insert_child_row(
+    tx: &TursoTransaction,
+    child: &DocType,
+    data: &Map<String, Json>,
+) -> EngineResult<()> {
+    let mut columns: Vec<&str> = vec![
+        "name",
+        "creation",
+        "modified",
+        "modified_by",
+        "owner",
+        "docstatus",
+        "idx",
+        "parent",
+        "parenttype",
+        "parentfield",
+    ];
+    let mut values = vec![
+        Value::String(Some(map_str(data, "name"))),
+        Value::String(Some(map_str(data, "creation"))),
+        Value::String(Some(map_str(data, "modified"))),
+        Value::String(Some(map_str(data, "modified_by"))),
+        Value::String(Some(map_str(data, "owner"))),
+        Value::BigInt(Some(map_i64(data, "docstatus"))),
+        Value::BigInt(Some(map_i64(data, "idx"))),
+        Value::String(Some(map_str(data, "parent"))),
+        Value::String(Some(map_str(data, "parenttype"))),
+        Value::String(Some(map_str(data, "parentfield"))),
+    ];
+
+    for field in child.data_fields() {
+        if field.is_virtual {
+            continue;
+        }
+        let Some(value) = data.get(&field.fieldname) else {
+            continue;
+        };
+        if value.is_null() {
+            continue;
+        }
+        columns.push(field.fieldname.as_str());
+        values.push(json_to_value(field, value));
+    }
+
+    let sql = format!(
+        "INSERT INTO {} ({}) VALUES ({})",
+        quote_ident(&child.table()),
+        columns
+            .iter()
+            .map(|c| quote_ident(c))
+            .collect::<Vec<_>>()
+            .join(", "),
+        vec!["?"; columns.len()].join(", ")
+    );
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        sql,
+        values,
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn delete_children(
+    tx: &TursoTransaction,
+    child_doctype: &str,
+    parent_name: &str,
+) -> EngineResult<()> {
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        format!(
+            "DELETE FROM {} WHERE \"parent\" = ?",
+            quote_ident(&table_name(child_doctype))
+        ),
+        [Value::String(Some(parent_name.to_string()))],
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn write_version(
+    tx: &TursoTransaction,
+    doctype: &str,
+    docname: &str,
+    action: &str,
+    user: &UserContext,
+    data: Json,
+) -> EngineResult<()> {
+    let name = format!("{}-{}", naming::hash_name(), naming::hash_name());
+    let now = now_str();
+    let mut payload = data;
+    if let Json::Object(map) = &mut payload {
+        map.insert("action".to_string(), Json::String(action.to_string()));
+        map.insert("by".to_string(), Json::String(user.email.clone()));
+    }
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO \"tabVersion\" (\"name\", \"creation\", \"modified\", \"modified_by\", \
+         \"owner\", \"docstatus\", \"idx\", \"ref_doctype\", \"docname\", \"data\") \
+         VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?)",
+        [
+            Value::String(Some(name)),
+            Value::String(Some(now.clone())),
+            Value::String(Some(now)),
+            Value::String(Some(user.email.clone())),
+            Value::String(Some(user.email.clone())),
+            Value::String(Some(doctype.to_string())),
+            Value::String(Some(docname.to_string())),
+            Value::String(Some(payload.to_string())),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Row -> document conversion
+// ---------------------------------------------------------------------------
+
+fn col_string(row: &QueryResult, column: &str) -> Option<String> {
+    row.try_get::<Option<String>>("", column).ok().flatten()
+}
+
+fn col_i64(row: &QueryResult, column: &str) -> Option<i64> {
+    row.try_get::<Option<i64>>("", column)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            row.try_get::<Option<f64>>("", column)
+                .ok()
+                .flatten()
+                .map(|v| v as i64)
+        })
+        .or_else(|| {
+            col_string(row, column).and_then(|text| text.trim().parse::<i64>().ok())
+        })
+}
+
+fn col_f64(row: &QueryResult, column: &str) -> Option<f64> {
+    row.try_get::<Option<f64>>("", column)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            row.try_get::<Option<i64>>("", column)
+                .ok()
+                .flatten()
+                .map(|v| v as f64)
+        })
+        .or_else(|| {
+            col_string(row, column).and_then(|text| text.trim().parse::<f64>().ok())
+        })
+}
+
+fn json_from_col(field: &DocField, row: &QueryResult) -> Option<Json> {
+    match field.fieldtype.0.as_str() {
+        "Check" => col_i64(row, &field.fieldname)
+            .map(|value| json!(if value != 0 { 1 } else { 0 })),
+        "Int" => col_i64(row, &field.fieldname).map(|value| json!(value)),
+        "Float" | "Currency" | "Percent" | "Rating" | "Duration" => {
+            col_f64(row, &field.fieldname).map(|value| json!(value))
+        }
+        "JSON" => col_string(row, &field.fieldname)
+            .map(|text| serde_json::from_str(&text).unwrap_or(Json::String(text))),
+        _ => col_string(row, &field.fieldname).map(Json::String),
+    }
+}
+
+async fn fetch_full<C: ConnectionTrait>(
+    conn: &C,
+    dt: &DocType,
+    name: &str,
+) -> EngineResult<Option<Map<String, Json>>> {
+    let rows = conn
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!(
+                "SELECT * FROM {} WHERE \"name\" = ? LIMIT 1",
+                quote_ident(&dt.table())
+            ),
+            [Value::String(Some(name.to_string()))],
+        ))
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+
+    let mut map = Map::new();
+    map.insert("doctype".to_string(), Json::String(dt.name.clone()));
+    map.insert("name".to_string(), Json::String(name.to_string()));
+    for column in ["creation", "modified", "modified_by", "owner"] {
+        if let Some(value) = col_string(row, column) {
+            map.insert(column.to_string(), Json::String(value));
+        }
+    }
+    map.insert(
+        "docstatus".to_string(),
+        json!(col_i64(row, "docstatus").unwrap_or(0)),
+    );
+    map.insert("idx".to_string(), json!(col_i64(row, "idx").unwrap_or(0)));
+    for field in dt.data_fields() {
+        if field.is_virtual {
+            continue;
+        }
+        if let Some(value) = json_from_col(field, row) {
+            map.insert(field.fieldname.clone(), value);
+        }
+    }
+    if let Some(value) = col_string(row, "amended_from") {
+        map.insert("amended_from".to_string(), Json::String(value));
+    }
+    Ok(Some(map))
+}
+
+fn masked_document(
+    dt: &DocType,
+    data: &Map<String, Json>,
+    user: &UserContext,
+    owner: Option<&str>,
+) -> Document {
+    let mut out = Map::new();
+    for (key, value) in data {
+        if let Some(field) = dt.field(key) {
+            if !permissions::can_read_field(dt, user, owner, field) {
+                continue;
+            }
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    out.insert("doctype".to_string(), Json::String(dt.name.clone()));
+    Document::from(out)
+}
+
+async fn load_children(
+    conn: &TursoConnection,
+    registry: &DocTypeRegistry,
+    parent_dt: &DocType,
+    parent_name: &str,
+    owner: Option<&str>,
+    user: &UserContext,
+) -> EngineResult<Map<String, Json>> {
+    let mut out = Map::new();
+    for field in parent_dt.table_fields() {
+        if !permissions::can_read_field(parent_dt, user, owner, field) {
+            continue;
+        }
+        let Some(child) = registry.get(field.options.trim()) else {
+            continue;
+        };
+        let rows =
+            load_child_rows(conn, &child, parent_name, &field.fieldname, owner, Some(user)).await?;
+        out.insert(field.fieldname.clone(), Json::Array(rows));
+    }
+    Ok(out)
+}
+
+async fn load_child_rows<C: ConnectionTrait>(
+    conn: &C,
+    child: &DocType,
+    parent_name: &str,
+    parentfield: &str,
+    owner: Option<&str>,
+    user: Option<&UserContext>,
+) -> EngineResult<Vec<Json>> {
+    let fields: Vec<DocField> = child
+        .data_fields()
+        .filter(|field| match user {
+            Some(user) => {
+                child.permissions.is_empty()
+                    || permissions::can_read_field(child, user, owner, field)
+            }
+            None => true,
+        })
+        .cloned()
+        .collect();
+
+    let mut columns: Vec<String> = vec![
+        "name".to_string(),
+        "idx".to_string(),
+        "docstatus".to_string(),
+    ];
+    columns.extend(fields.iter().map(|f| f.fieldname.clone()));
+
+    let sql = format!(
+        "SELECT {} FROM {} WHERE \"parent\" = ? AND \"parentfield\" = ? ORDER BY \"idx\" ASC, \"name\" ASC",
+        columns
+            .iter()
+            .map(|c| quote_ident(c))
+            .collect::<Vec<_>>()
+            .join(", "),
+        quote_ident(&child.table())
+    );
+    let rows = conn
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            sql,
+            [
+                Value::String(Some(parent_name.to_string())),
+                Value::String(Some(parentfield.to_string())),
+            ],
+        ))
+        .await?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mut map = Map::new();
+        map.insert("doctype".to_string(), Json::String(child.name.clone()));
+        if let Some(name) = col_string(row, "name") {
+            map.insert("name".to_string(), Json::String(name));
+        }
+        if let Some(idx) = col_i64(row, "idx") {
+            map.insert("idx".to_string(), json!(idx));
+        }
+        if let Some(docstatus) = col_i64(row, "docstatus") {
+            map.insert("docstatus".to_string(), json!(docstatus));
+        }
+        for field in &fields {
+            if let Some(value) = json_from_col(field, row) {
+                map.insert(field.fieldname.clone(), value);
+            }
+        }
+        out.push(Json::Object(map));
+    }
+    Ok(out)
+}
+
+fn row_to_list_json(dt: &DocType, row: &QueryResult, columns: &[String]) -> Json {
+    let mut map = Map::new();
+    map.insert("doctype".to_string(), Json::String(dt.name.clone()));
+    for column in columns {
+        if is_standard_field(column) {
+            match column.as_str() {
+                "docstatus" | "idx" => {
+                    if let Some(value) = col_i64(row, column) {
+                        map.insert(column.clone(), json!(value));
+                    }
+                }
+                _ => {
+                    if let Some(value) = col_string(row, column) {
+                        map.insert(column.clone(), Json::String(value));
+                    }
+                }
+            }
+        } else if let Some(field) = dt.field(column) {
+            if let Some(value) = json_from_col(field, row) {
+                map.insert(column.clone(), value);
+            }
+        }
+    }
+    Json::Object(map)
+}
+
+fn select_columns(
+    dt: &DocType,
+    requested: &[String],
+    user: &UserContext,
+    owner: Option<&str>,
+) -> Vec<String> {
+    let mut candidates: Vec<String> = if requested.is_empty() {
+        dt.list_fields()
+    } else {
+        requested.to_vec()
+    };
+    if !candidates.iter().any(|c| c == "name") {
+        candidates.insert(0, "name".to_string());
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    for candidate in candidates {
+        if is_standard_field(&candidate) {
+            if !out.contains(&candidate) {
+                out.push(candidate);
+            }
+            continue;
+        }
+        if let Some(field) = dt.field(&candidate) {
+            if field.is_data() && permissions::can_read_field(dt, user, owner, field) {
+                out.push(candidate);
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push("name".to_string());
+    }
+    out
+}
+
+fn order_clause(dt: &DocType, order_by: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for raw in order_by.split(',') {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let token = token.replace(['`', '"'], "");
+        let mut pieces = token.split_whitespace();
+        let Some(field) = pieces.next() else { continue };
+        let field = field.rsplit('.').next().unwrap_or(field);
+        let direction = match pieces.next().map(|d| d.to_ascii_lowercase()) {
+            Some(d) if d == "desc" => "DESC",
+            _ => "ASC",
+        };
+        if is_standard_field(field)
+            || dt.field(field).map(|f| f.is_data()).unwrap_or(false)
+        {
+            parts.push(format!("{} {}", quote_ident(field), direction));
+        }
+    }
+    if parts.is_empty() {
+        "\"modified\" DESC, \"name\" ASC".to_string()
+    } else {
+        parts.join(", ")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Filters
+// ---------------------------------------------------------------------------
+
+fn filter_items(filters: &Json) -> EngineResult<Vec<Json>> {
+    match filters {
+        Json::Null => Ok(Vec::new()),
+        Json::Array(rows) => Ok(rows.clone()),
+        Json::Object(map) => {
+            let mut out = Vec::new();
+            for (field, value) in map {
+                if field == "doctype" {
+                    continue;
+                }
+                out.push(json!([field, "=", value]));
+            }
+            Ok(out)
+        }
+        Json::String(raw) => {
+            let parsed: Json = serde_json::from_str(raw).map_err(|err| {
+                EngineError::Validation(format!("Invalid filters: {err}"))
+            })?;
+            match parsed {
+                Json::Array(_) | Json::Object(_) => filter_items(&parsed),
+                _ => Err(EngineError::Validation("Invalid filters".into())),
+            }
+        }
+        _ => Err(EngineError::Validation("Invalid filters".into())),
+    }
+}
+
+fn parse_filter_row(item: &Json) -> EngineResult<(String, String, Json)> {
+    match item {
+        Json::Array(items) if items.len() >= 2 => {
+            let field = items[0].as_str().unwrap_or("").trim().to_string();
+            let (operator, value) = if items.len() >= 3 {
+                (
+                    items[1].as_str().unwrap_or("=").trim().to_string(),
+                    items[2].clone(),
+                )
+            } else {
+                ("=".to_string(), items[1].clone())
+            };
+            Ok((field, operator, value))
+        }
+        Json::Object(map) => {
+            let field = map
+                .get("fieldname")
+                .or_else(|| map.get("field"))
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let operator = map
+                .get("operator")
+                .or_else(|| map.get("op"))
+                .and_then(Json::as_str)
+                .unwrap_or("=")
+                .trim()
+                .to_string();
+            let value = map.get("value").cloned().unwrap_or(Json::Null);
+            Ok((field, operator, value))
+        }
+        _ => Err(EngineError::Validation(
+            "Each filter must be a [field, operator, value] list".into(),
+        )),
+    }
+}
+
+fn sql_value_for(field: Option<&DocField>, value: &Json) -> EngineResult<Value> {
+    match value {
+        Json::Null => Ok(Value::String(None)),
+        Json::Bool(flag) => Ok(Value::BigInt(Some(if *flag { 1 } else { 0 }))),
+        Json::Number(number) => {
+            let numeric = field.map(|f| f.fieldtype.is_numeric()).unwrap_or(false);
+            if numeric {
+                if field.map(|f| f.is_check() || f.fieldtype.0 == "Int").unwrap_or(false) {
+                    Ok(Value::BigInt(Some(number.as_i64().unwrap_or(0))))
+                } else {
+                    Ok(Value::Double(Some(number.as_f64().unwrap_or(0.0))))
+                }
+            } else {
+                Ok(Value::String(Some(number.to_string())))
+            }
+        }
+        Json::String(text) => {
+            if let Some(field) = field {
+                if field.is_check() {
+                    return Ok(Value::BigInt(Some(if truthy(value) { 1 } else { 0 })));
+                }
+                if field.fieldtype.0 == "Int" {
+                    if let Some(value) = to_i64(&Json::String(text.clone())) {
+                        return Ok(Value::BigInt(Some(value)));
+                    }
+                }
+                if field.fieldtype.is_numeric() && field.fieldtype.0 != "Int" {
+                    if let Some(value) = to_f64(&Json::String(text.clone())) {
+                        return Ok(Value::Double(Some(value)));
+                    }
+                }
+            }
+            Ok(Value::String(Some(text.clone())))
+        }
+        other => Ok(Value::String(Some(other.to_string()))),
+    }
+}
+
+fn build_where(dt: &DocType, filters: &Json) -> EngineResult<(String, Vec<Value>)> {
+    let mut clauses: Vec<String> = Vec::new();
+    let mut values: Vec<Value> = Vec::new();
+
+    for item in filter_items(filters)? {
+        let (field_name, operator, value) = parse_filter_row(&item)?;
+        if field_name.is_empty() {
+            continue;
+        }
+        let field_meta = dt.field(&field_name);
+        if !is_standard_field(&field_name)
+            && !field_meta.map(|f| f.is_data()).unwrap_or(false)
+        {
+            continue;
+        }
+        let column = quote_ident(&field_name);
+        let op = operator.trim().to_ascii_lowercase();
+
+        let clause = match op.as_str() {
+            "=" | "==" | "equals" => {
+                if value.is_null() {
+                    format!("{column} IS NULL")
+                } else {
+                    values.push(sql_value_for(field_meta, &value)?);
+                    format!("{column} = ?")
+                }
+            }
+            "!=" | "<>" | "not equals" | "ne" => {
+                if value.is_null() {
+                    format!("{column} IS NOT NULL")
+                } else {
+                    values.push(sql_value_for(field_meta, &value)?);
+                    format!("{column} != ?")
+                }
+            }
+            ">" | ">=" | "<" | "<=" => {
+                values.push(sql_value_for(field_meta, &value)?);
+                format!("{column} {operator} ?")
+            }
+            "like" => {
+                values.push(Value::String(Some(as_text(&value))));
+                format!("{column} LIKE ?")
+            }
+            "not like" => {
+                values.push(Value::String(Some(as_text(&value))));
+                format!("{column} NOT LIKE ?")
+            }
+            "in" | "not in" => {
+                let items: Vec<Json> = match &value {
+                    Json::Array(list) => list.clone(),
+                    Json::String(text) => text
+                        .split(',')
+                        .map(|part| Json::String(part.trim().to_string()))
+                        .collect(),
+                    other => vec![other.clone()],
+                };
+                if items.is_empty() {
+                    continue;
+                }
+                let placeholders = vec!["?"; items.len()].join(", ");
+                for item in &items {
+                    values.push(sql_value_for(field_meta, item)?);
+                }
+                format!(
+                    "{column} {} ({placeholders})",
+                    if op == "in" { "IN" } else { "NOT IN" }
+                )
+            }
+            "is" => {
+                let text = as_text(&value).to_ascii_lowercase();
+                match text.as_str() {
+                    "set" | "1" | "true" => format!("{column} IS NOT NULL"),
+                    "not set" | "0" | "false" | "null" => format!("{column} IS NULL"),
+                    _ => continue,
+                }
+            }
+            "between" => {
+                let Json::Array(items) = &value else {
+                    continue;
+                };
+                if items.len() != 2 {
+                    continue;
+                }
+                values.push(sql_value_for(field_meta, &items[0])?);
+                values.push(sql_value_for(field_meta, &items[1])?);
+                format!("{column} BETWEEN ? AND ?")
+            }
+            _ => {
+                values.push(sql_value_for(field_meta, &value)?);
+                format!("{column} = ?")
+            }
+        };
+        clauses.push(clause);
+    }
+
+    Ok((
+        if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", clauses.join(" AND "))
+        },
+        values,
+    ))
+}
+
+fn loose_eq(a: Option<&Json>, b: Option<&Json>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(Json::Null), None) | (None, Some(Json::Null)) => true,
+        (Some(left), Some(right)) => json_loose_eq(left, right),
+        _ => false,
+    }
+}
+
+fn json_loose_eq(left: &Json, right: &Json) -> bool {
+    match (left, right) {
+        (Json::Number(a), Json::Number(b)) => {
+            (a.as_f64().unwrap_or(0.0) - b.as_f64().unwrap_or(0.0)).abs() < 1e-9
+        }
+        (Json::Number(a), Json::String(s)) | (Json::String(s), Json::Number(a)) => s
+            .trim()
+            .parse::<f64>()
+            .map(|value| (a.as_f64().unwrap_or(0.0) - value).abs() < 1e-9)
+            .unwrap_or(false),
+        (Json::Bool(flag), Json::Number(number)) | (Json::Number(number), Json::Bool(flag)) => {
+            number.as_f64().unwrap_or(-1.0) == if *flag { 1.0 } else { 0.0 }
+        }
+        (Json::Bool(a), Json::Bool(b)) => a == b,
+        (Json::Null, Json::String(s)) | (Json::String(s), Json::Null) => s.is_empty(),
+        _ => left == right,
+    }
+}
