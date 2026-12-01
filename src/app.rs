@@ -82,6 +82,12 @@ impl Hooks for App {
         routes
     }
 
+    fn middlewares(ctx: &AppContext) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
+        let mut stack = loco_rs::controller::middleware::default_middleware_stack(ctx);
+        stack.push(Box::new(crate::frappe_errors::FrappeErrors));
+        stack
+    }
+
     async fn connect_workers(_ctx: &AppContext, _queue: &Queue) -> Result<()> {
         #[cfg(feature = "full")]
         _queue.register(DownloadWorker::build(_ctx)).await?;
