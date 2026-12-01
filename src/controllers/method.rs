@@ -193,6 +193,29 @@ async fn call(
             message(created.as_json())
         }
 
+        "frappe.client.update" | "frappe.client.save" => {
+            let user = user_from_headers(&ctx, &headers).await?;
+            let doc = args
+                .json("doc")
+                .and_then(as_document)
+                .ok_or_else(|| missing("doc"))?;
+            let doctype = doc
+                .get_str("doctype")
+                .map(str::to_string)
+                .or_else(|| args.str("doctype").map(str::to_string))
+                .ok_or_else(|| missing("doctype"))?;
+            let name = doc
+                .get_str("name")
+                .map(str::to_string)
+                .or_else(|| args.str("name").map(str::to_string))
+                .ok_or_else(|| missing("name"))?;
+            let updated =
+                document_service::update(db.connection(), &registry, &doctype, &name, doc, &user)
+                    .await
+                    .map_err(engine_error)?;
+            message(updated.as_json())
+        }
+
         "frappe.client.set_value" => {
             let user = user_from_headers(&ctx, &headers).await?;
             let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
