@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { INPUT_CLASS, MONO_INPUT_CLASS, TEXTAREA_CLASS } from './styles'
 import type { DocField } from '../api'
 import {
+  formatNumber,
   fromDatetimeLocal,
   normalizeTimeInput,
   parseNumberInput,
@@ -34,6 +35,11 @@ const textValue = computed(() => toText(props.modelValue))
 const numberValue = computed(() => {
   const v = props.modelValue
   if (v === null || v === undefined || v === '') return ''
+  // Editable inputs keep the raw value so formatting never fights the cursor;
+  // read-only views get the declared display precision.
+  if (props.disabled || props.field.read_only === 1 || props.field.read_only === true) {
+    return formatNumber(v, type.value, props.field.precision)
+  }
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : ''
   return String(v)
 })

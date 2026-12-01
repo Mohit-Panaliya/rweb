@@ -8,7 +8,7 @@ import PageHeader from '../components/PageHeader.vue'
 import StatusPill from '../components/StatusPill.vue'
 import { ApiError, listDocs, type Doc, type DocField, type DocType } from '../api'
 import { ensureLoaded, flag } from '../store'
-import { docstatusLabel, formatDateTime, isLayoutField, isTableField, toText } from '../utils'
+import { docstatusLabel, formatDateTime, formatNumber, isLayoutField, isTableField, NUMERIC_FIELD_TYPES, toText } from '../utils'
 import { toast } from '../toast'
 
 const props = defineProps<{ doctype: string }>()
@@ -160,6 +160,11 @@ function cellText(row: Doc, fieldname: string): string {
   if (typeof v === 'boolean') return v ? 'Yes' : 'No'
   if (Array.isArray(v)) return `[${v.length} rows]`
   if (typeof v === 'object') return toText(v)
+  const field = docType.value?.fields?.find((x) => x.fieldname === fieldname)
+  if (field && NUMERIC_FIELD_TYPES.has(field.fieldtype)) {
+    const text = formatNumber(v, field.fieldtype, field.precision)
+    if (text !== '') return text
+  }
   return String(v)
 }
 

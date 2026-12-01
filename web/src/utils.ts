@@ -172,6 +172,37 @@ export function parseNumberInput(value: unknown, integer = false): number | null
   return integer ? Math.trunc(n) : n
 }
 
+export const NUMERIC_FIELD_TYPES = new Set([
+  'Int',
+  'Float',
+  'Currency',
+  'Percent',
+  'Rating',
+  'Duration',
+])
+
+/**
+ * Display a numeric field value. Int/Rating truncate; Currency/Percent default
+ * to 2 decimals; Float/Duration without a declared precision drop binary noise
+ * (0.1 + 0.2 → 0.3) while keeping the stored decimals.
+ */
+export function formatNumber(
+  value: unknown,
+  fieldtype: string,
+  precision?: string | number,
+): string {
+  if (value === null || value === undefined || value === '') return ''
+  const n = typeof value === 'number' ? value : Number(String(value).trim())
+  if (!Number.isFinite(n)) return toText(value)
+  if (fieldtype === 'Int' || fieldtype === 'Rating') return String(Math.trunc(n))
+  let p = Number(precision)
+  if (!Number.isInteger(p) || p < 0) {
+    p = fieldtype === 'Currency' || fieldtype === 'Percent' ? 2 : -1
+  }
+  if (p >= 0) return n.toFixed(Math.min(p, 9))
+  return String(Number.parseFloat(n.toPrecision(12)))
+}
+
 export function toText(v: unknown): string {
   if (v === null || v === undefined) return ''
   if (typeof v === 'string') return v
