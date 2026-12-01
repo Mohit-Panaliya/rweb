@@ -21,10 +21,10 @@ PORT=8080 RWEB_WEB_ROOT=./sites/acme ./target/tiny/rweb-web
 
 # lite â€” CRUD + backend UI
 cargo build --no-default-features --features lite
-RWEB_DB=data/app.db ./target/debug/rweb-cli start
+RWEB_DB=data/rweb.db ./target/debug/rweb-cli start
 
 # full â€” everything, default
-RWEB_DB=data/app.db ./target/debug/rweb-cli start
+RWEB_DB=data/rweb.db ./target/debug/rweb-cli start
 ```
 
 `[profile.tiny]` keeps `opt-level = "z"`, LTO, `panic = "abort"`, stripped.
@@ -46,6 +46,28 @@ RWEB_DB=data/app.db ./target/debug/rweb-cli start
   over MVCC (`PRAGMA journal_mode='mvcc'`, `BEGIN CONCURRENT`), flushes on commit,
   and exposes `is_retryable` for write-conflict retries.
 - **Zero rebuild.** Every schema change is data. Restart-free.
+
+## How it compares
+
+A Frappe bench at minimum runs gunicorn, background workers, a scheduler,
+socket.io, two Redis instances and MariaDB — around 400 MB per Frappe's own
+sizing guidance, before the database. rweb is one process and one file:
+
+| Runtime | Processes | Idle memory | Boot to first response |
+| --- | --- | --- | --- |
+| rweb full | 1 | 42 MB | 0.3 s warm / 1.6 s cold |
+| rweb lite | 1 | 31 MB | 0.3 s warm |
+| rweb-web (tiny) | 1 | 4.3 MB | < 50 ms |
+| Node 24 plain http (hello world) | 1 | 41 MB | 0.2 s |
+| Express 5 (hello world) | 1 | 47 MB | 1.7 s |
+| Frappe bench (min workers) | 6–7 | ~400 MB + MariaDB | tens of seconds |
+
+Measured on this machine with [`scripts/measure.sh`](scripts/measure.sh); full
+method, caveats and sources in [docs/STACK-COMPARISON.md](docs/STACK-COMPARISON.md).
+
+Feature-by-feature coverage versus Frappe — DocType engine, sessions, users,
+cache, jobs, email, files, reports, hooks — with the task that closes each gap
+lives in [docs/FRAPPE-COMPAT.md](docs/FRAPPE-COMPAT.md).
 
 ## Running
 
@@ -136,7 +158,7 @@ start a command, watch streamed logs, stop the process tree, remove the entry.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `RWEB_DB` | `data/app.db` | Turso database file |
+| `RWEB_DB` | `data/rweb.db` | Turso database file |
 | `RWEB_DB_POOL` | `8` | Turso connection pool size |
 | `RWEB_ADMIN_EMAIL` / `RWEB_ADMIN_PASSWORD` | `admin@example.com` / `admin` | Seed admin |
 | `RWEB_WORKDIR` | cwd | Base directory for dev processes |
@@ -147,6 +169,27 @@ start a command, watch streamed logs, stop the process tree, remove the entry.
 
 Loco config (`config/*.yaml`) holds framework/auth DB settings; set `PORT`,
 `LOG_LEVEL`, `LOCO_CONFIG` as usual.
+
+## Database maintenance
+
+Turso is one file plus MVCC sidecars; these tasks are the `bench backup`-style
+operations, run offline (stop the server first):
+
+```bash
+# flush dirty pages, copy the db (+ -wal/-log sidecars) to a snapshot
+./target/debug/rweb-cli task db:backup to:backups/2026-12-01.db
+# restore = point the server at the snapshot
+RWEB_DB=backups/2026-12-01.db ./target/debug/rweb-cli start
+
+# flush pages, report journal mode, try to truncate the WAL
+./target/debug/rweb-cli task db:checkpoint
+
+# rebuild the file and drop free pages (Turso gates VACUUM as experimental)
+RWEB_DB_EXPERIMENTAL_VACUUM=1 ./target/debug/rweb-cli task db:vacuum
+```
+
+`db:backup` refuses to overwrite an existing file. Restart the server after
+`db:vacuum` so pooled connections reopen the rebuilt file.
 
 ## Source layout
 
@@ -177,6 +220,8 @@ crates/
 web/                     Vue 3 + TS + Vite + Tailwind 3 + frappe-ui Desk (built into web/dist, embedded)
 migration/               SeaORM migrations (framework DB only)
 config/                  Loco YAML config
+docs/                    Frappe compatibility map, stack comparison
+scripts/                 smoke.sh, measure.sh
 ```
 
 ## Design decisions

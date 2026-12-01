@@ -1,0 +1,85 @@
+# Stack comparison: what stays alive, and what it costs
+
+rweb exists because a Frappe-style backend normally needs a small fleet of
+processes. This page measures what each stack costs at rest and what you give up.
+
+## Measured on this machine
+
+Windows 11 x64 · Node v24.22.1 · rustc release build · empty database · idle
+measured after boot, "loaded" after 100 mixed `/api/health` + `/admin/` requests.
+Working set (the number Task Manager calls memory).
+
+| Runtime | Processes | Idle | After load | Boot to first 200 |
+| --- | --- | --- | --- | --- |
+| **rweb full** (release, default) | 1 | **42.0 MB** | 44.7 MB | 1.6 s cold (first boot seeds schema), 0.3 s warm |
+| **rweb lite** (release) | 1 | **31.1 MB** | 32.8 MB | 1.4 s cold, 0.3 s warm |
+| **rweb-web** (tiny profile) | 1 | **4.3 MB** | — | < 50 ms, 0.27 MB binary |
+| Node 24 `http` hello world | 1 | 40.9 MB | — | 215 ms |
+| Express 5 hello world | 1 | 46.5 MB | — | 1.7 s |
+| Next.js standalone (community reports) | 1 | ~100–250 MB | — | 1–3 s |
+| Frappe bench (vendor guidance) | 6–7 | **~400 MB minimum** for 2 gunicorn workers + 1 worker set, *before* MariaDB | — | tens of seconds |
+
+The rweb numbers include the embedded Desk bundle, JWT auth, the DocType engine,
+a pooled Turso database with MVCC and the full REST/`/api/method` surface. The
+Node rows are hello-world servers with no database. That is the point: a
+Frappe-equivalent rweb costs about the same as an Express hello world, because
+the database, cache and queue are inside the same process.
+
+Reproduce ours with [`scripts/measure.sh`](../scripts/measure.sh); Node numbers
+come from a plain `node server.js` in `bench/node` (not shipped).
+
+## What a Frappe bench adds on top
+
+From Frappe's own sizing guidance, a bench at minimum runs gunicorn (2 workers),
+background workers, a scheduler, socket.io, Redis cache, Redis queue and
+MariaDB — around **400 MB before MariaDB**, spread over 6–7 processes. Each
+process has its own runtime baseline (Python, Node, C) and each one must be
+supervised, restarted and backed up.
+
+rweb replaces that list one-for-one:
+
+| Frappe process | rweb mechanism | Status |
+| --- | --- | --- |
+| gunicorn workers | axum/tokio in the single binary | ✅ |
+| background workers (RQ) | in-process job pool over Turso | plan #34 |
+| scheduler | in-process cron loop, logs to Turso | plan #34 |
+| socket.io | SSE endpoint | plan #40 |
+| Redis cache | LRU cache layer with Turso persistence | plan #33 |
+| Redis queue | `tabQueue Job` rows in the same DB | plan #34 |
+| MariaDB | Turso file (+ `-wal`/`-log` sidecars) | ✅ |
+| nginx-ish static | embedded asset server / `rweb-web` variant | ✅ |
+| bench CLI | Loco tasks + process supervisor | 🟡 (#41) |
+
+Memory-wise the trade is simple: **one 30–45 MB process instead of 400 MB+ of
+runtime plus a database server.** On a 512 MB VPS that is one barely-running
+Frappe site versus a full rweb Desk plus headroom, and the 4 MB web variant
+hosts a marketing site on the smallest instance you can rent.
+
+## Trade-offs we accept
+
+* **Build time, not run time.** Rust compiles slowly the first time (this
+  machine: ~45 min cold release, ~4 min incremental for the app crate). DocType
+  changes never trigger a build — they are data.
+* **Binary size.** ~49 MB unstripped release (the Desk bundle is ~4 MB of it).
+  Stripping/LTO is a separate goal (#27); the web variant is 0.27 MB.
+* **Rust DX lens.** No Python `bench console` REPL by default; SQL console and
+  HTTP APIs instead (#41). Embedded QuickJS (#28/#42) brings back script hooks.
+* **No write concurrency from external processes** (one binary owns the file).
+  In return, single-writer semantics remove a class of race conditions.
+
+## Why the numbers look this way
+
+`rweb-web` is a `std`-only `tiny_http` loop with no async runtime: 4 MB is
+mostly the static file buffers. `rweb lite` adds tokio, Loco, SeaORM and the
+Turso client — that is the 31 MB floor, dominated by the tokio worker pool and
+Turso page caches. `rweb full` adds the process supervisor and worker queue
+plumbing. Trimming the pooled connections and page cache is tracked as a
+follow-up so the floor can go lower (#44).
+
+## References
+
+* Frappe Cloud — [Guidelines for choosing a server plan](https://docs.frappe.io/cloud/servers/guidelines-for-choosing-a-server-plan)
+  (~400 MB per bench at minimum workers).
+* Express vs Rust Axum with Postgres — [idle 60 MB vs 7.5 MB](https://medium.com/@martin128/express-vs-rust-axum-12x-less-memory-same-speed-with-postgres-41f254f03512) (Linux).
+* Axum vs Next.js hello-world on Orange Pi — [45× lower RAM, 12× throughput](https://www.reddit.com/r/rust/comments/1hlugxg/simple_axum_rust_vs_nextjs_node_hello_world/).
+* Next.js docs — [memory usage guidance](https://nextjs.org/docs/app/guides/memory-usage).

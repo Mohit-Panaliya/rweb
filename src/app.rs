@@ -98,6 +98,9 @@ impl Hooks for App {
     fn register_tasks(tasks: &mut Tasks) {
         // tasks-inject (do not remove)
         tasks.register(tasks::user_create::UserCreate);
+        tasks.register(tasks::db_maintenance::DbBackup);
+        tasks.register(tasks::db_maintenance::DbCheckpoint);
+        tasks.register(tasks::db_maintenance::DbVacuum);
     }
 
     async fn truncate(ctx: &AppContext) -> Result<()> {

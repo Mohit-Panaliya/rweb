@@ -156,7 +156,13 @@ impl TursoConnection {
 
     /// Connect with an explicit pool size. MVCC is enabled when supported.
     pub async fn connect_with_pool(path: &str, pool_size: usize) -> Result<Self, TursoError> {
-        let db = Builder::new_local(path)
+        let mut builder = Builder::new_local(path);
+        // VACUUM is experimental in Turso 0.7; only enable it on demand
+        // (the rweb `db:vacuum` task sets this).
+        if std::env::var("RWEB_DB_EXPERIMENTAL_VACUUM").as_deref() == Ok("1") {
+            builder = builder.experimental_vacuum(true);
+        }
+        let db = builder
             .build()
             .await
             .map_err(|e| TursoError::Connection(e.to_string()))?;
