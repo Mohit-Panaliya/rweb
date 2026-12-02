@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Badge } from 'frappe-ui'
 
 const props = withDefaults(
   defineProps<{
@@ -10,48 +11,46 @@ const props = withDefaults(
   { kind: 'neutral', dot: true },
 )
 
-const cls = computed(() => {
+const theme = computed<'gray' | 'blue' | 'green' | 'amber' | 'red' | 'violet'>(() => {
   switch (props.kind) {
     case 'submitted':
-      return 'bg-ok-bg text-ok'
+      return 'green'
     case 'cancelled':
-      return 'bg-danger-bg text-danger'
+      return 'red'
     case 'blue':
-      return 'bg-primary-light text-primary'
+      return 'blue'
     case 'indigo':
-      return 'bg-indigo-bg text-indigo'
+      return 'violet'
     case 'warn':
-      return 'bg-warn-bg text-warn'
-    case 'draft':
-    case 'neutral':
+      return 'amber'
     default:
-      return 'bg-line-soft text-muted'
-  }
-})
-const dotCls = computed(() => {
-  switch (props.kind) {
-    case 'submitted':
-      return 'bg-ok'
-    case 'cancelled':
-      return 'bg-danger'
-    case 'blue':
-      return 'bg-primary'
-    case 'indigo':
-      return 'bg-indigo'
-    case 'warn':
-      return 'bg-warn'
-    default:
-      return 'bg-faint'
+      return 'gray'
   }
 })
 
+const dotClass = computed(() => {
+  switch (props.kind) {
+    case 'submitted':
+      return 'bg-surface-green-7'
+    case 'cancelled':
+      return 'bg-surface-red-7'
+    case 'blue':
+      return 'bg-surface-blue-7'
+    case 'indigo':
+      return 'bg-surface-violet-7'
+    case 'warn':
+      return 'bg-surface-amber-7'
+    default:
+      return 'bg-surface-gray-6'
+  }
+})
 </script>
 
 <template>
-  <span
-    :class="['inline-flex items-center gap-1 rounded px-1.5 py-[1px] text-[11px] font-medium leading-[18px] whitespace-nowrap', cls]"
-  >
-    <span v-if="dot" :class="['h-[5px] w-[5px] rounded-full', dotCls]" />
-    <slot>{{ label }}</slot>
-  </span>
+  <Badge :theme="theme" variant="subtle" size="sm" :label="label">
+    <template v-if="dot" #prefix>
+      <span class="h-1.5 w-1.5 rounded-full" :class="dotClass" />
+    </template>
+    <slot />
+  </Badge>
 </template>

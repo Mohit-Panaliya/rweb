@@ -2,7 +2,6 @@
 import { watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { FrappeUIProvider } from 'frappe-ui'
-import ToastHost from './components/ToastHost.vue'
 
 const route = useRoute()
 watch(
@@ -18,6 +17,5 @@ watch(
 <template>
   <FrappeUIProvider>
     <RouterView />
-    <ToastHost />
   </FrappeUIProvider>
 </template>

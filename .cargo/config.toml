@@ -1,0 +1,8 @@
+# rust-lld links the (very large, debug-built) axum/typst binaries far faster
+# than link.exe and avoids the intermittent PDB merge failures on Windows.
+# rustc passes `-flavor link`, so the MSVC argument set keeps working.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
+[alias]
+xtask = "run --package xtask --"

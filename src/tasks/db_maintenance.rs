@@ -1,7 +1,8 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use loco_rs::prelude::*;
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
 use crate::{shared, turso_db::TursoDb};
 
@@ -109,7 +110,11 @@ impl Task for DbCheckpoint {
             .await
             .map_err(|err| Error::string(&format!("cacheflush failed: {err}")))?;
         println!("checkpoint: dirty pages flushed");
-        match db.connection().execute_unprepared("PRAGMA wal_checkpoint(TRUNCATE)").await {
+        match db
+            .connection()
+            .execute_unprepared("PRAGMA wal_checkpoint(TRUNCATE)")
+            .await
+        {
             Ok(_) => println!("checkpoint: WAL truncated"),
             Err(err) => println!("checkpoint: WAL truncation skipped ({err})"),
         }
@@ -153,6 +158,219 @@ impl Task for DbVacuum {
             human(before),
             human(after)
         );
+        Ok(())
+    }
+}
+
+fn flag(vars: &task::Vars, key: &str) -> bool {
+    vars.cli_arg(key)
+        .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+/// `bench --site S console` equivalent: run SQL against the running database
+/// without starting the HTTP server.
+pub struct DbConsole;
+#[async_trait]
+impl Task for DbConsole {
+    fn task(&self) -> TaskInfo {
+        TaskInfo {
+            name: "db:console".to_string(),
+            detail: "Execute SQL against the Turso database. Pass sql:'SELECT ...' or pipe statements on stdin; each ';'-separated statement is run in order.\nUsage:\ncargo run task db:console sql:'SELECT name FROM tabNote LIMIT 5'".to_string(),
+        }
+    }
+
+    async fn run(&self, app_context: &AppContext, vars: &task::Vars) -> Result<()> {
+        let sql = match vars.cli_arg("sql") {
+            Ok(sql) => sql.to_string(),
+            Err(_) => {
+                let mut buffer = String::new();
+                std::io::stdin()
+                    .read_to_string(&mut buffer)
+                    .map_err(|err| Error::string(&format!("cannot read stdin: {err}")))?;
+                buffer
+            }
+        };
+        let statements = split_statements(&sql);
+        if statements.is_empty() {
+            return Err(Error::string("no SQL statements provided"));
+        }
+        let db = db(app_context)?;
+        let conn = db.connection();
+        for statement in statements {
+            let keyword = statement
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_uppercase();
+            let reads = matches!(
+                keyword.as_str(),
+                "SELECT" | "WITH" | "PRAGMA" | "EXPLAIN" | "VALUES"
+            );
+            if reads {
+                let rows = conn
+                    .query_all_raw(Statement::from_string(DbBackend::Sqlite, statement.clone()))
+                    .await
+                    .map_err(|err| Error::string(&format!("query failed: {err}")))?;
+                let columns = rows
+                    .first()
+                    .map(|row| row.column_names())
+                    .unwrap_or_default();
+                if !columns.is_empty() {
+                    println!("{}", columns.join("\t"));
+                }
+                for row in &rows {
+                    let cells: Vec<String> =
+                        (0..columns.len()).map(|index| cell(row, index)).collect();
+                    println!("{}", cells.join("\t"));
+                }
+                println!(
+                    "({} row{})",
+                    rows.len(),
+                    if rows.len() == 1 { "" } else { "s" }
+                );
+            } else {
+                let result = conn
+                    .execute_unprepared(&statement)
+                    .await
+                    .map_err(|err| Error::string(&format!("statement failed: {err}")))?;
+                println!("ok ({} rows affected)", result.rows_affected());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn cell(row: &sea_orm::QueryResult, index: usize) -> String {
+    // Probe each SQL type and only commit when it actually decoded: a
+    // mismatch surfaces as Ok(None), and NULL fails every type.
+    if let Ok(Some(number)) = row.try_get_by_index::<Option<i64>>(index) {
+        return number.to_string();
+    }
+    if let Ok(Some(number)) = row.try_get_by_index::<Option<f64>>(index) {
+        return number.to_string();
+    }
+    match row.try_get_by_index::<Option<String>>(index) {
+        Ok(Some(text)) => text,
+        _ => "NULL".to_string(),
+    }
+}
+
+/// Split SQL on `;` outside of quotes so piped multi-statement scripts work.
+fn split_statements(sql: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in sql.chars() {
+        match quote {
+            Some(q) => {
+                current.push(ch);
+                if ch == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if ch == '\'' || ch == '"' {
+                    quote = Some(ch);
+                    current.push(ch);
+                } else if ch == ';' {
+                    let trimmed = current.trim();
+                    if !trimmed.is_empty() && !trimmed.starts_with("--") {
+                        out.push(trimmed.to_string());
+                    }
+                    current.clear();
+                } else {
+                    current.push(ch);
+                }
+            }
+        }
+    }
+    let trimmed = current.trim();
+    if !trimmed.is_empty() {
+        out.push(trimmed.to_string());
+    }
+    out
+}
+
+/// `bench restore`: copy a db:backup snapshot (main file + MVCC sidecars) into
+/// place. Refuses to overwrite a live database unless force:1 is given.
+pub struct DbRestore;
+#[async_trait]
+impl Task for DbRestore {
+    fn task(&self) -> TaskInfo {
+        TaskInfo {
+            name: "db:restore".to_string(),
+            detail: "Restore a db:backup snapshot. Copies the snapshot and its sidecar files to the target path, replacing it when force:1. Stop the server before restoring over RWEB_DB.\nUsage:\ncargo run task db:restore from:backups/2026-12-01.db to:target/rweb.db force:1".to_string(),
+        }
+    }
+
+    async fn run(&self, app_context: &AppContext, vars: &task::Vars) -> Result<()> {
+        let from = vars
+            .cli_arg("from")
+            .map_err(|_| Error::string("from is mandatory (e.g. from:backups/snapshot.db)"))?;
+        let from_path = PathBuf::from(&from);
+        if !from_path.is_file() {
+            return Err(Error::string(&format!("snapshot '{from}' not found")));
+        }
+        let db = db(app_context)?;
+        let active = db.path();
+        let to = vars
+            .cli_arg("to")
+            .map(str::to_string)
+            .unwrap_or_else(|_| active.clone());
+        let to_path = PathBuf::from(&to);
+        let force = flag(vars, "force");
+
+        if to_path.exists() {
+            if !force {
+                return Err(Error::string(&format!(
+                    "refusing to overwrite '{}' (pass force:1)",
+                    to_path.display()
+                )));
+            }
+            std::fs::remove_file(&to_path)?;
+            let to_str = to_path.to_string_lossy();
+            for suffix in SIDECARS {
+                let sidecar = PathBuf::from(format!("{to_str}{suffix}"));
+                if sidecar.exists() {
+                    std::fs::remove_file(&sidecar)?;
+                }
+            }
+        }
+        if let Some(parent) = to_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+
+        std::fs::copy(&from_path, &to_path)?;
+        let mut total = std::fs::metadata(&to_path)?.len();
+        println!("restore: {} ({})", to_path.display(), human(total));
+        let from_str = from_path.to_string_lossy();
+        let to_str = to_path.to_string_lossy();
+        for suffix in SIDECARS {
+            let sidecar_from = PathBuf::from(format!("{from_str}{suffix}"));
+            if !sidecar_from.is_file() {
+                continue;
+            }
+            let sidecar_to = PathBuf::from(format!("{to_str}{suffix}"));
+            std::fs::copy(&sidecar_from, &sidecar_to)?;
+            let size = std::fs::metadata(&sidecar_to)?.len();
+            total += size;
+            println!("restore: {} ({})", sidecar_to.display(), human(size));
+        }
+        if to == active {
+            println!(
+                "restore: done, {} in total. Restart the server to use it.",
+                human(total)
+            );
+        } else {
+            println!(
+                "restore: done, {} in total. Point RWEB_DB at '{}' to use it.",
+                human(total),
+                to_path.display()
+            );
+        }
         Ok(())
     }
 }

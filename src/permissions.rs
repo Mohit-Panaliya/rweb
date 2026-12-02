@@ -28,9 +28,7 @@ impl UserContext {
     }
 
     pub fn has_role(&self, role: &str) -> bool {
-        role == "All"
-            || self.is_admin()
-            || self.roles.iter().any(|r| r.eq_ignore_ascii_case(role))
+        role == "All" || self.is_admin() || self.roles.iter().any(|r| r.eq_ignore_ascii_case(role))
     }
 }
 
@@ -43,6 +41,7 @@ pub enum Action {
     Submit,
     Cancel,
     Amend,
+    Share,
 }
 
 impl Action {
@@ -55,6 +54,7 @@ impl Action {
             Action::Submit => perm.submit,
             Action::Cancel => perm.cancel,
             Action::Amend => perm.amend,
+            Action::Share => perm.share,
         }
     }
 
@@ -67,6 +67,7 @@ impl Action {
             Action::Submit => "submit",
             Action::Cancel => "cancel",
             Action::Amend => "amend",
+            Action::Share => "share",
         }
     }
 }
@@ -131,11 +132,7 @@ pub fn check(
                 dt.name
             )),
         },
-        Access::Deny => Err(format!(
-            "Not permitted to {} {}",
-            action.label(),
-            dt.name
-        )),
+        Access::Deny => Err(format!("Not permitted to {} {}", action.label(), dt.name)),
     }
 }
 

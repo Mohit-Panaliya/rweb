@@ -12,6 +12,7 @@ use crate::doctype::{quote_ident, table_name, DocField, DocType, DocTypeRegistry
 use crate::error::{EngineError, EngineResult};
 use crate::naming::{self, now_str};
 use crate::permissions::{self, Action, UserContext};
+use crate::{audit, shares, user_permissions};
 
 const MAX_RETRIES: usize = 6;
 const DEFAULT_LIMIT: i64 = 20;
@@ -44,7 +45,10 @@ impl ListOptions {
         if let Some(value) = query.get("limit_start") {
             options.limit_start = value.trim().parse().unwrap_or(0).max(0);
         }
-        if let Some(value) = query.get("limit_page_length").or_else(|| query.get("limit")) {
+        if let Some(value) = query
+            .get("limit_page_length")
+            .or_else(|| query.get("limit"))
+        {
             options.limit = value.trim().parse().unwrap_or(DEFAULT_LIMIT);
         }
         if let Some(value) = query.get("order_by") {
@@ -113,7 +117,24 @@ pub async fn create(
         let tx = db.begin().await?;
         match create_in_tx(&tx, registry, &dt, &doc, user).await {
             Ok(result) => match tx.commit().await {
-                Ok(()) => return Ok(result),
+                Ok(()) => {
+                    let action = if result.get("amended_from").is_some() {
+                        "Amend"
+                    } else {
+                        "Create"
+                    };
+                    audit::record(
+                        db,
+                        registry,
+                        &user.email,
+                        action,
+                        &dt.name,
+                        result.name().unwrap_or(""),
+                        "",
+                    )
+                    .await;
+                    return Ok(result);
+                }
                 Err(err) => {
                     let err = EngineError::from(err);
                     if err.is_retryable() && attempt + 1 < MAX_RETRIES {
@@ -190,6 +211,9 @@ async fn create_in_tx(
     data.insert("idx".to_string(), json!(0));
 
     validate_and_coerce(tx, registry, dt, &mut data, Some(&name)).await?;
+    if !user.is_admin() {
+        user_permissions::check(tx, dt, &user.email, &data).await?;
+    }
     insert_row(tx, dt, &data).await?;
     save_children(tx, registry, dt, &mut data, user, &now).await?;
 
@@ -231,7 +255,11 @@ pub async fn update(
         let result = update_in_tx(&tx, registry, &dt, name, &patch, user).await;
         match result {
             Ok(()) => match tx.commit().await {
-                Ok(()) => return get(db, registry, doctype, name, user).await,
+                Ok(()) => {
+                    let saved = get(db, registry, doctype, name, user).await?;
+                    audit::record(db, registry, &user.email, "Update", &dt.name, name, "").await;
+                    return Ok(saved);
+                }
                 Err(err) => {
                     let err = EngineError::from(err);
                     if err.is_retryable() && attempt + 1 < MAX_RETRIES {
@@ -268,7 +296,13 @@ async fn update_in_tx(
         .await?
         .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
     let owner = map_str(&old, "owner");
-    permissions::check(dt, user, Action::Write, 0, Some(&owner)).map_err(EngineError::Permission)?;
+    let role_write = permissions::check(dt, user, Action::Write, 0, Some(&owner)).is_ok();
+    if !role_write && !shares::can_write(tx, &dt.name, name, user).await? {
+        return Err(EngineError::Permission(format!(
+            "Not permitted to write {}",
+            dt.name
+        )));
+    }
 
     let docstatus = map_i64(&old, "docstatus");
     if docstatus == 2 {
@@ -285,7 +319,13 @@ async fn update_in_tx(
             continue;
         }
         let Some(field) = dt.field(key) else { continue };
-        if !permissions::can_write_field(dt, user, Some(&owner), field) {
+        // A doc share grants full write at permlevel 0 only.
+        let allowed = if role_write {
+            permissions::can_write_field(dt, user, Some(&owner), field)
+        } else {
+            field.permlevel == 0
+        };
+        if !allowed {
             return Err(EngineError::Permission(format!(
                 "Not permitted to edit {}",
                 field.label_or_name()
@@ -309,10 +349,7 @@ async fn update_in_tx(
             }
         }
         if field.set_only_once
-            && data
-                .get(key)
-                .map(|v| !is_empty_value(v))
-                .unwrap_or(false)
+            && data.get(key).map(|v| !is_empty_value(v)).unwrap_or(false)
             && !is_empty_value(value)
             && !loose_eq(data.get(key), Some(value))
         {
@@ -333,6 +370,9 @@ async fn update_in_tx(
     data.insert("modified_by".to_string(), Json::String(user.email.clone()));
 
     validate_and_coerce(tx, registry, dt, &mut data, Some(name)).await?;
+    if !user.is_admin() {
+        user_permissions::check(tx, dt, &user.email, &data).await?;
+    }
     update_row(tx, dt, name, &data).await?;
 
     if !touched_tables.is_empty() {
@@ -386,7 +426,12 @@ pub async fn save_single(
         let result = save_single_in_tx(&tx, registry, dt, &patch, user).await;
         match result {
             Ok(()) => match tx.commit().await {
-                Ok(()) => return get_single(db, dt, user).await,
+                Ok(()) => {
+                    let saved = get_single(db, dt, user).await?;
+                    audit::record(db, registry, &user.email, "Update", &dt.name, &dt.name, "")
+                        .await;
+                    return Ok(saved);
+                }
                 Err(err) => {
                     let err = EngineError::from(err);
                     if err.is_retryable() && attempt + 1 < MAX_RETRIES {
@@ -433,8 +478,12 @@ async fn save_single_in_tx(
         ))
         .await?;
     for row in &rows {
-        let Some(fieldname) = col_string(row, "fieldname") else { continue };
-        let Some(field) = dt.field(&fieldname) else { continue };
+        let Some(fieldname) = col_string(row, "fieldname") else {
+            continue;
+        };
+        let Some(field) = dt.field(&fieldname) else {
+            continue;
+        };
         if let Some(value) = col_string(row, "value") {
             data.insert(fieldname, coerce_from_text(field, &value));
         }
@@ -459,7 +508,9 @@ async fn save_single_in_tx(
         if field.is_virtual {
             continue;
         }
-        let Some(value) = data.get(&field.fieldname) else { continue };
+        let Some(value) = data.get(&field.fieldname) else {
+            continue;
+        };
         if value.is_null() {
             continue;
         }
@@ -508,7 +559,10 @@ pub async fn delete(
         let result = delete_in_tx(&tx, &dt, name, user).await;
         match result {
             Ok(()) => match tx.commit().await {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    audit::record(db, registry, &user.email, "Delete", &dt.name, name, "").await;
+                    return Ok(());
+                }
                 Err(err) => {
                     let err = EngineError::from(err);
                     if err.is_retryable() && attempt + 1 < MAX_RETRIES {
@@ -543,7 +597,11 @@ async fn delete_in_tx(
         .await?
         .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
     let owner = map_str(&old, "owner");
-    permissions::check(dt, user, Action::Delete, 0, Some(&owner)).map_err(EngineError::Permission)?;
+    permissions::check(dt, user, Action::Delete, 0, Some(&owner))
+        .map_err(EngineError::Permission)?;
+    if !user.is_admin() {
+        user_permissions::check(tx, dt, &user.email, &old).await?;
+    }
 
     if map_i64(&old, "docstatus") != 0 {
         return Err(EngineError::Validation(
@@ -559,7 +617,10 @@ async fn delete_in_tx(
 
     tx.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
-        format!("DELETE FROM {} WHERE \"name\" = ?", quote_ident(&dt.table())),
+        format!(
+            "DELETE FROM {} WHERE \"name\" = ?",
+            quote_ident(&dt.table())
+        ),
         [Value::String(Some(name.to_string()))],
     ))
     .await?;
@@ -583,7 +644,7 @@ pub async fn submit(
     name: &str,
     user: &UserContext,
 ) -> EngineResult<Document> {
-    set_docstatus(db, registry, doctype, name, 1, Action::Submit, "submit", user).await
+    set_docstatus(db, registry, doctype, name, &SUBMIT_STEP, user).await
 }
 
 pub async fn cancel(
@@ -593,17 +654,32 @@ pub async fn cancel(
     name: &str,
     user: &UserContext,
 ) -> EngineResult<Document> {
-    set_docstatus(db, registry, doctype, name, 2, Action::Cancel, "cancel", user).await
+    set_docstatus(db, registry, doctype, name, &CANCEL_STEP, user).await
 }
+
+struct DocstatusStep {
+    target: i64,
+    action: Action,
+    label: &'static str,
+}
+
+const SUBMIT_STEP: DocstatusStep = DocstatusStep {
+    target: 1,
+    action: Action::Submit,
+    label: "submit",
+};
+const CANCEL_STEP: DocstatusStep = DocstatusStep {
+    target: 2,
+    action: Action::Cancel,
+    label: "cancel",
+};
 
 async fn set_docstatus(
     db: &TursoConnection,
     registry: &DocTypeRegistry,
     doctype: &str,
     name: &str,
-    target: i64,
-    action: Action,
-    label: &str,
+    step: &DocstatusStep,
     user: &UserContext,
 ) -> EngineResult<Document> {
     let dt = meta(registry, doctype)?;
@@ -617,10 +693,16 @@ async fn set_docstatus(
     let mut last: Option<EngineError> = None;
     for attempt in 0..MAX_RETRIES {
         let tx = db.begin().await?;
-        let result = set_docstatus_in_tx(&tx, &dt, name, target, action, label, user).await;
+        let result =
+            set_docstatus_in_tx(&tx, &dt, name, step.target, step.action, step.label, user).await;
         match result {
             Ok(()) => match tx.commit().await {
-                Ok(()) => return get(db, registry, doctype, name, user).await,
+                Ok(()) => {
+                    let saved = get(db, registry, doctype, name, user).await?;
+                    let action = if step.target == 1 { "Submit" } else { "Cancel" };
+                    audit::record(db, registry, &user.email, action, &dt.name, name, "").await;
+                    return Ok(saved);
+                }
                 Err(err) => {
                     let err = EngineError::from(err);
                     if err.is_retryable() && attempt + 1 < MAX_RETRIES {
@@ -791,7 +873,12 @@ pub async fn rename(
         let result = rename_in_tx(&tx, &dt, name, new_name, user).await;
         match result {
             Ok(()) => match tx.commit().await {
-                Ok(()) => return get(db, registry, doctype, new_name, user).await,
+                Ok(()) => {
+                    let saved = get(db, registry, doctype, new_name, user).await?;
+                    audit::record(db, registry, &user.email, "Rename", &dt.name, new_name, "")
+                        .await;
+                    return Ok(saved);
+                }
                 Err(err) => {
                     let err = EngineError::from(err);
                     if err.is_retryable() && attempt + 1 < MAX_RETRIES {
@@ -827,7 +914,8 @@ async fn rename_in_tx(
         .await?
         .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
     let owner = map_str(&old, "owner");
-    permissions::check(dt, user, Action::Write, 0, Some(&owner)).map_err(EngineError::Permission)?;
+    permissions::check(dt, user, Action::Write, 0, Some(&owner))
+        .map_err(EngineError::Permission)?;
 
     if fetch_full(tx, dt, new_name).await?.is_some() {
         return Err(EngineError::Validation(format!(
@@ -914,12 +1002,38 @@ pub async fn get(
         .await?
         .ok_or_else(|| EngineError::NotFound(format!("{} {} not found", dt.name, name)))?;
     let owner = data.get("owner").and_then(Json::as_str).map(str::to_string);
-    permissions::check(&dt, user, Action::Read, 0, owner.as_deref())
-        .map_err(EngineError::Permission)?;
+    // Frappe always lets a user read their own User document, even when the
+    // row was inserted by an administrator.
+    let self_user = dt.name.eq_ignore_ascii_case("User") && name.eq_ignore_ascii_case(&user.email);
+    let role_read =
+        self_user || permissions::check(&dt, user, Action::Read, 0, owner.as_deref()).is_ok();
+    let shared = !role_read && shares::can_read(db, &dt.name, name, user).await?;
+    if !role_read && !shared {
+        return Err(EngineError::Permission(format!(
+            "Not permitted to read {}",
+            dt.name
+        )));
+    }
+    if !user.is_admin() {
+        user_permissions::check(db, &dt, &user.email, &data).await?;
+    }
 
-    let mut doc = masked_document(&dt, &data, user, owner.as_deref());
-    let children =
-        load_children(db, registry, &dt, name, owner.as_deref(), user).await?;
+    // A share (or one's own User row) reads the document as stored, without
+    // permlevel masking.
+    let view_user;
+    let view_user = if shared || self_user {
+        view_user = {
+            let mut elevated = user.clone();
+            elevated.is_admin = true;
+            elevated
+        };
+        &view_user
+    } else {
+        user
+    };
+
+    let mut doc = masked_document(&dt, &data, view_user, owner.as_deref());
+    let children = load_children(db, registry, &dt, name, owner.as_deref(), view_user).await?;
     for (key, value) in children {
         doc.data.insert(key, value);
     }
@@ -946,8 +1060,12 @@ async fn get_single(
         ))
         .await?;
     for row in &rows {
-        let Some(fieldname) = col_string(row, "fieldname") else { continue };
-        let Some(field) = dt.field(&fieldname) else { continue };
+        let Some(fieldname) = col_string(row, "fieldname") else {
+            continue;
+        };
+        let Some(field) = dt.field(&fieldname) else {
+            continue;
+        };
         if let Some(value) = col_string(row, "value") {
             data.insert(fieldname, coerce_from_text(field, &value));
         }
@@ -977,12 +1095,27 @@ pub async fn list(
     let owner_scope = permissions::read_restricted_to_owner(&dt, user);
     let (mut where_sql, mut values) = build_where(&dt, &options.filters)?;
     if owner_scope {
-        where_sql = if where_sql.is_empty() {
-            "WHERE \"owner\" = ?".to_string()
+        // Own documents plus anything shared with the caller.
+        let (share_sql, share_values) = shares::list_clause(&dt.name, user);
+        if where_sql.is_empty() {
+            where_sql = format!("WHERE (\"owner\" = ? OR {share_sql})");
         } else {
-            format!("{where_sql} AND \"owner\" = ?")
-        };
+            where_sql = format!("{where_sql} AND (\"owner\" = ? OR {share_sql})");
+        }
         values.push(Value::String(Some(user.email.clone())));
+        values.extend(share_values);
+    }
+    if !user.is_admin() {
+        let (restriction, restriction_values) =
+            user_permissions::restriction(db, &dt, &user.email).await?;
+        if !restriction.is_empty() {
+            where_sql = if where_sql.is_empty() {
+                format!("WHERE {restriction}")
+            } else {
+                format!("{where_sql} AND {restriction}")
+            };
+            values.extend(restriction_values);
+        }
     }
 
     let count_stmt = Statement::from_sql_and_values(
@@ -1221,8 +1354,7 @@ async fn validate_and_coerce(
         {
             continue;
         }
-        if let Some(value) = fetch_linked_value(tx, registry, dt, data, &field.fetch_from).await?
-        {
+        if let Some(value) = fetch_linked_value(tx, registry, dt, data, &field.fetch_from).await? {
             let coerced = coerce_value(field, &value)?;
             data.insert(field.fieldname.clone(), coerced);
         }
@@ -1387,9 +1519,8 @@ fn coerce_value(field: &DocField, value: &Json) -> EngineResult<Json> {
         }
         "JSON" => match value {
             Json::String(text) => {
-                serde_json::from_str::<Json>(text).map_err(|_| {
-                    EngineError::Validation(format!("{label} is not valid JSON"))
-                })?;
+                serde_json::from_str::<Json>(text)
+                    .map_err(|_| EngineError::Validation(format!("{label} is not valid JSON")))?;
                 Ok(Json::String(text.clone()))
             }
             other => Ok(Json::String(other.to_string())),
@@ -1401,7 +1532,11 @@ fn coerce_value(field: &DocField, value: &Json) -> EngineResult<Json> {
             Json::Null => Ok(Json::Null),
             other => Err(EngineError::Validation(format!(
                 "{label} must be text (got {})",
-                if other.is_array() { "a list" } else { "an object" }
+                if other.is_array() {
+                    "a list"
+                } else {
+                    "an object"
+                }
             ))),
         },
     }
@@ -1429,9 +1564,12 @@ fn truthy(value: &Json) -> bool {
 
 fn to_i64(value: &Json) -> Option<i64> {
     match value {
-        Json::Number(number) => number
-            .as_i64()
-            .or_else(|| number.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)),
+        Json::Number(number) => number.as_i64().or_else(|| {
+            number
+                .as_f64()
+                .filter(|f| f.fract() == 0.0)
+                .map(|f| f as i64)
+        }),
         Json::String(text) => text.trim().parse::<i64>().ok().or_else(|| {
             text.trim()
                 .parse::<f64>()
@@ -1499,10 +1637,7 @@ fn normalize_datetime(raw: &str, label: &str) -> EngineResult<String> {
         }
     }
     if let Ok(value) = DateTime::parse_from_rfc3339(raw) {
-        return Ok(value
-            .naive_utc()
-            .format("%Y-%m-%d %H:%M:%S")
-            .to_string());
+        return Ok(value.naive_utc().format("%Y-%m-%d %H:%M:%S").to_string());
     }
     if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
         return Ok(format!("{} 00:00:00", date.format("%Y-%m-%d")));
@@ -1623,7 +1758,10 @@ fn json_to_value(field: &DocField, value: &Json) -> Value {
 }
 
 fn map_str(map: &Map<String, Json>, key: &str) -> String {
-    map.get(key).and_then(Json::as_str).unwrap_or("").to_string()
+    map.get(key)
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 fn map_i64(map: &Map<String, Json>, key: &str) -> i64 {
@@ -1743,10 +1881,7 @@ async fn save_children(
     user: &UserContext,
     now: &str,
 ) -> EngineResult<()> {
-    let tables: Vec<String> = dt
-        .table_fields()
-        .map(|f| f.fieldname.clone())
-        .collect();
+    let tables: Vec<String> = dt.table_fields().map(|f| f.fieldname.clone()).collect();
     save_children_fields(tx, registry, dt, data, user, now, &tables).await
 }
 
@@ -1761,7 +1896,9 @@ async fn save_children_fields(
 ) -> EngineResult<()> {
     let parent_name = map_str(data, "name");
     for fieldname in fieldnames {
-        let Some(field) = dt.field(fieldname) else { continue };
+        let Some(field) = dt.field(fieldname) else {
+            continue;
+        };
         let Some(value) = data.get(fieldname).cloned() else {
             continue;
         };
@@ -1843,8 +1980,7 @@ async fn save_children_fields(
             child_data.insert("parenttype".to_string(), Json::String(dt.name.clone()));
             child_data.insert("parentfield".to_string(), Json::String(fieldname.clone()));
 
-            validate_and_coerce(tx, registry, &child, &mut child_data, Some(&row_name))
-                .await?;
+            validate_and_coerce(tx, registry, &child, &mut child_data, Some(&row_name)).await?;
             insert_child_row(tx, &child, &child_data).await?;
             normalized.push(Json::Object(child_data));
         }
@@ -1986,9 +2122,7 @@ fn col_i64(row: &QueryResult, column: &str) -> Option<i64> {
                 .flatten()
                 .map(|v| v as i64)
         })
-        .or_else(|| {
-            col_string(row, column).and_then(|text| text.trim().parse::<i64>().ok())
-        })
+        .or_else(|| col_string(row, column).and_then(|text| text.trim().parse::<i64>().ok()))
 }
 
 fn col_f64(row: &QueryResult, column: &str) -> Option<f64> {
@@ -2001,15 +2135,14 @@ fn col_f64(row: &QueryResult, column: &str) -> Option<f64> {
                 .flatten()
                 .map(|v| v as f64)
         })
-        .or_else(|| {
-            col_string(row, column).and_then(|text| text.trim().parse::<f64>().ok())
-        })
+        .or_else(|| col_string(row, column).and_then(|text| text.trim().parse::<f64>().ok()))
 }
 
 fn json_from_col(field: &DocField, row: &QueryResult) -> Option<Json> {
     match field.fieldtype.0.as_str() {
-        "Check" => col_i64(row, &field.fieldname)
-            .map(|value| json!(if value != 0 { 1 } else { 0 })),
+        "Check" => {
+            col_i64(row, &field.fieldname).map(|value| json!(if value != 0 { 1 } else { 0 }))
+        }
         "Int" => col_i64(row, &field.fieldname).map(|value| json!(value)),
         "Float" | "Currency" | "Percent" | "Rating" | "Duration" => {
             col_f64(row, &field.fieldname).map(|value| json!(value))
@@ -2101,8 +2234,15 @@ async fn load_children(
         let Some(child) = registry.get(field.options.trim()) else {
             continue;
         };
-        let rows =
-            load_child_rows(conn, &child, parent_name, &field.fieldname, owner, Some(user)).await?;
+        let rows = load_child_rows(
+            conn,
+            &child,
+            parent_name,
+            &field.fieldname,
+            owner,
+            Some(user),
+        )
+        .await?;
         out.insert(field.fieldname.clone(), Json::Array(rows));
     }
     Ok(out)
@@ -2211,10 +2351,18 @@ fn select_columns(
     owner: Option<&str>,
 ) -> Vec<String> {
     let mut candidates: Vec<String> = if requested.iter().any(|c| c == "*") {
-        let mut all: Vec<String> = ["name", "owner", "creation", "modified", "modified_by", "docstatus", "idx"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let mut all: Vec<String> = [
+            "name",
+            "owner",
+            "creation",
+            "modified",
+            "modified_by",
+            "docstatus",
+            "idx",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         all.extend(dt.data_fields().map(|f| f.fieldname.clone()));
         all
     } else if requested.is_empty() {
@@ -2261,9 +2409,7 @@ fn order_clause(dt: &DocType, order_by: &str) -> String {
             Some(d) if d == "desc" => "DESC",
             _ => "ASC",
         };
-        if is_standard_field(field)
-            || dt.field(field).map(|f| f.is_data()).unwrap_or(false)
-        {
+        if is_standard_field(field) || dt.field(field).map(|f| f.is_data()).unwrap_or(false) {
             parts.push(format!("{} {}", quote_ident(field), direction));
         }
     }
@@ -2293,9 +2439,8 @@ fn filter_items(filters: &Json) -> EngineResult<Vec<Json>> {
             Ok(out)
         }
         Json::String(raw) => {
-            let parsed: Json = serde_json::from_str(raw).map_err(|err| {
-                EngineError::Validation(format!("Invalid filters: {err}"))
-            })?;
+            let parsed: Json = serde_json::from_str(raw)
+                .map_err(|err| EngineError::Validation(format!("Invalid filters: {err}")))?;
             match parsed {
                 Json::Array(_) | Json::Object(_) => filter_items(&parsed),
                 _ => Err(EngineError::Validation("Invalid filters".into())),
@@ -2350,7 +2495,10 @@ fn sql_value_for(field: Option<&DocField>, value: &Json) -> EngineResult<Value> 
         Json::Number(number) => {
             let numeric = field.map(|f| f.fieldtype.is_numeric()).unwrap_or(false);
             if numeric {
-                if field.map(|f| f.is_check() || f.fieldtype.0 == "Int").unwrap_or(false) {
+                if field
+                    .map(|f| f.is_check() || f.fieldtype.0 == "Int")
+                    .unwrap_or(false)
+                {
                     Ok(Value::BigInt(Some(number.as_i64().unwrap_or(0))))
                 } else {
                     Ok(Value::Double(Some(number.as_f64().unwrap_or(0.0))))
@@ -2391,22 +2539,15 @@ fn build_where(dt: &DocType, filters: &Json) -> EngineResult<(String, Vec<Value>
             continue;
         }
         let field_meta = dt.field(&field_name);
-        if !is_standard_field(&field_name)
-            && !field_meta.map(|f| f.is_data()).unwrap_or(false)
-        {
+        if !is_standard_field(&field_name) && !field_meta.map(|f| f.is_data()).unwrap_or(false) {
             continue;
         }
         let column = quote_ident(&field_name);
         let op = operator.trim().to_ascii_lowercase();
 
         let clause = match op.as_str() {
-            "=" | "==" | "equals" => {
-                if value.is_null() {
-                    format!("{column} IS NULL")
-                } else {
-                    values.push(sql_value_for(field_meta, &value)?);
-                    format!("{column} = ?")
-                }
+            "=" | "==" | "equals" if value.is_null() => {
+                format!("{column} IS NULL")
             }
             "!=" | "<>" | "not equals" | "ne" => {
                 if value.is_null() {

@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import { hasToken } from './auth'
+import { auth, hasToken } from './auth'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -30,6 +30,11 @@ const routes: RouteRecordRaw[] = [
         props: (route) => ({ seg1: String(route.params.seg1 ?? ''), seg2: route.params.seg2 ? String(route.params.seg2) : undefined }),
       },
       {
+        path: 'reports',
+        name: 'reports',
+        component: () => import('./pages/ReportsPage.vue'),
+      },
+      {
         path: 'sites',
         name: 'sites',
         component: () => import('./pages/PlaceholderPage.vue'),
@@ -39,6 +44,11 @@ const routes: RouteRecordRaw[] = [
         path: 'dev',
         name: 'dev',
         component: () => import('./pages/DevProcessesPage.vue'),
+      },
+      {
+        path: 'settings',
+        name: 'settings',
+        component: () => import('./pages/SettingsPage.vue'),
       },
       {
         path: ':pathMatch(.*)*',
@@ -61,6 +71,8 @@ export const paths = {
   docNew: (doctype: string) => `/doctypes/${encodeURIComponent(doctype)}/new`,
   docForm: (doctype: string, name: string) =>
     `/doctypes/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`,
+  reports: '/reports',
+  settings: '/settings',
 }
 
 export const router = createRouter({
@@ -77,6 +89,9 @@ router.beforeEach((to) => {
     return { name: 'login', query: to.fullPath !== '/' ? { next: to.fullPath } : undefined }
   }
   if (to.name === 'login' && hasToken()) {
+    return { name: 'doctype-list' }
+  }
+  if (to.name === 'dev' && auth.user && auth.user.features?.dev !== true) {
     return { name: 'doctype-list' }
   }
   return true

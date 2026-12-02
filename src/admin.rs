@@ -6,12 +6,12 @@ use loco_rs::prelude::*;
 static DESK: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
 
 fn html_response(contents: &'static [u8]) -> Result<Response> {
-    Ok(Response::builder()
+    Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-cache")
         .body(Body::from(contents))
-        .map_err(|err| Error::Message(err.to_string()))?)
+        .map_err(|err| Error::Message(err.to_string()))
 }
 
 fn file_response(path: &str, contents: &'static [u8]) -> Result<Response> {
@@ -21,12 +21,12 @@ fn file_response(path: &str, contents: &'static [u8]) -> Result<Response> {
     } else {
         "no-cache"
     };
-    Ok(Response::builder()
+    Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime.as_ref())
         .header(header::CACHE_CONTROL, cache)
         .body(Body::from(contents))
-        .map_err(|err| Error::Message(err.to_string()))?)
+        .map_err(|err| Error::Message(err.to_string()))
 }
 
 /// Serves the embedded Vue Desk. Unknown extension-less paths fall back to

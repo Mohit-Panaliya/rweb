@@ -33,10 +33,13 @@ impl TursoDb {
             }
         }
 
+        // Each pooled Turso connection carries its own page cache (~0.5 MB
+        // working set), so the default trades headroom for idle RSS: 4 is
+        // enough for the Desk while 8 was measurable overhead on small VPSes.
         let pool = std::env::var("RWEB_DB_POOL")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(8);
+            .unwrap_or(4);
 
         let conn = if path == ":memory:" {
             TursoConnection::connect_memory().await

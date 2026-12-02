@@ -12,7 +12,7 @@ fn is_meta_admin(user: &crate::permissions::UserContext) -> bool {
     user.is_admin() || user.has_role("System Manager")
 }
 
-async fn list(auth: auth::JWT, State(ctx): State<AppContext>) -> Result<Response> {
+async fn list(auth: authz::Authenticated, State(ctx): State<AppContext>) -> Result<Response> {
     let user = authz::user_context(&ctx, &auth).await?;
     let registry = shared::registry(&ctx)?;
     let mut out = Vec::new();
@@ -25,7 +25,7 @@ async fn list(auth: auth::JWT, State(ctx): State<AppContext>) -> Result<Response
 }
 
 async fn get_one(
-    auth: auth::JWT,
+    auth: authz::Authenticated,
     State(ctx): State<AppContext>,
     Path(name): Path<String>,
 ) -> Result<Response> {
@@ -38,7 +38,7 @@ async fn get_one(
 }
 
 async fn save(
-    auth: auth::JWT,
+    auth: authz::Authenticated,
     State(ctx): State<AppContext>,
     Json(dt): Json<DocType>,
 ) -> Result<Response> {
@@ -58,13 +58,16 @@ async fn save(
         return bad_request(message);
     }
 
-    dt.ensure_table(db.connection())
+    dt.ensure_table(&db)
         .await
         .map_err(|err| Error::Message(format!("sync table for {}: {err}", dt.name)))?;
     dt.save_meta(db.connection())
         .await
         .map_err(|err| Error::Message(format!("save doctype {}: {err}", dt.name)))?;
     registry.insert(dt.clone());
+    // Column type edits are backfilled in the background; the table stays
+    // readable and writable while rows are converted in small batches.
+    crate::schema_migrations::spawn(ctx.clone());
 
     format::json(json!({
         "name": dt.name,
@@ -74,7 +77,7 @@ async fn save(
 }
 
 async fn remove(
-    auth: auth::JWT,
+    auth: authz::Authenticated,
     State(ctx): State<AppContext>,
     Path(name): Path<String>,
     Query(query): Query<std::collections::HashMap<String, String>>,

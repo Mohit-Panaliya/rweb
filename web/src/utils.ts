@@ -260,9 +260,9 @@ export function docstatusLabel(docstatus: number | undefined): string {
 }
 
 export function docstatusClass(docstatus: number | undefined): string {
-  if (docstatus === 1) return 'bg-ok-bg text-ok'
-  if (docstatus === 2) return 'bg-danger-bg text-danger'
-  return 'bg-line-soft text-muted'
+  if (docstatus === 1) return 'bg-surface-green-1 text-ink-green-7'
+  if (docstatus === 2) return 'bg-surface-red-1 text-ink-red-7'
+  return 'bg-surface-gray-2 text-ink-gray-5'
 }
 
 export function pluralize(count: number, word: string): string {

@@ -1,0 +1,9 @@
+frappe/frappe @ ac52f93524f5d219c1bcc9f67d2c4b774a807fc1
+Vendored subsets: frappe/{public,desk,templates,website}, frappe/{hooks.py,modules.txt,patches.txt}, ui/, esbuild/, package.json, yarn.lock, LICENSE, www/desk.html (from desk_page.html)
+Built with: node esbuild/esbuild.js --apps frappe --production
+
+Windows build patches (build tooling only; no UI source changes):
+* esbuild/frappe-vue-style.js — locate sibling css by basename, not "/${name}." (backslash paths)
+* esbuild/esbuild.js — assets.json URLs use forward slashes
+* ../win-glob-shim.cjs preload — fast-glob patterns/cwd normalized (fast-glob is posix-only)
+* frappe/public/node_modules — junction to apps/frappe/node_modules (Frappe's scss imports node_modules by that path)

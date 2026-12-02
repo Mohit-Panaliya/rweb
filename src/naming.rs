@@ -94,7 +94,11 @@ fn resolve_dot_tokens(pattern: &str, now: &chrono::DateTime<chrono::Local>) -> S
         let after = &rest[idx..];
         let matched = [".YYYY.", ".YY.", ".MM.", ".DD.", ".HH.", ".mm.", ".ss."]
             .iter()
-            .find_map(|token| after.strip_prefix(token).map(|remainder| (*token, remainder)));
+            .find_map(|token| {
+                after
+                    .strip_prefix(token)
+                    .map(|remainder| (*token, remainder))
+            });
         match matched {
             Some((token, remainder)) => {
                 let value = match token {

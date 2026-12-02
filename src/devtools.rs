@@ -100,7 +100,12 @@ impl ProcessManager {
             if existing.child.try_wait().ok().flatten().is_none() {
                 return Err(format!("process '{id}' is already running"));
             }
-            existing.exit_code = existing.child.try_wait().ok().flatten().and_then(|s| s.code());
+            existing.exit_code = existing
+                .child
+                .try_wait()
+                .ok()
+                .flatten()
+                .and_then(|s| s.code());
         }
 
         let mut cmd = shell_command(command);
@@ -285,14 +290,17 @@ fn gate(user: &UserContext) -> Result<()> {
     Ok(())
 }
 
-async fn list_processes(auth: auth::JWT, State(ctx): State<AppContext>) -> Result<Response> {
+async fn list_processes(
+    auth: authz::Authenticated,
+    State(ctx): State<AppContext>,
+) -> Result<Response> {
     let user = authz::user_context(&ctx, &auth).await?;
     gate(&user)?;
     format::json(json!({ "data": manager(&ctx)?.list() }))
 }
 
 async fn start_process(
-    auth: auth::JWT,
+    auth: authz::Authenticated,
     State(ctx): State<AppContext>,
     Json(body): Json<StartRequest>,
 ) -> Result<Response> {
@@ -312,7 +320,11 @@ async fn start_process(
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| format!("proc-{}", &uuid::Uuid::new_v4().simple().to_string()[..6]));
-    if id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if id.len() > 64
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
         return bad_request("name must be 1-64 characters of letters, digits, '-' or '_'");
     }
 
@@ -324,7 +336,7 @@ async fn start_process(
 }
 
 async fn stop_process(
-    auth: auth::JWT,
+    auth: authz::Authenticated,
     State(ctx): State<AppContext>,
     Path(id): Path<String>,
 ) -> Result<Response> {
@@ -337,7 +349,7 @@ async fn stop_process(
 }
 
 async fn remove_process(
-    auth: auth::JWT,
+    auth: authz::Authenticated,
     State(ctx): State<AppContext>,
     Path(id): Path<String>,
 ) -> Result<Response> {
@@ -350,7 +362,7 @@ async fn remove_process(
 }
 
 async fn process_logs(
-    auth: auth::JWT,
+    auth: authz::Authenticated,
     State(ctx): State<AppContext>,
     Path(id): Path<String>,
     Query(query): Query<std::collections::HashMap<String, String>>,

@@ -1,19 +1,20 @@
 use std::collections::HashMap;
 
 use axum::{
-    body::Bytes,
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    body::{Body, Bytes},
+    http::{header, HeaderMap, Method, StatusCode},
 };
 use loco_rs::{controller::ErrorDetail, prelude::*};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{json, Map, Value as JsonValue};
 
 use crate::{
     authz,
-    document_service::{self, ListOptions},
     doctype::Document,
+    document_service::{self, ListOptions},
     error::EngineError,
-    permissions::UserContext,
-    shared,
+    permissions::{self, Action, UserContext},
+    shared, shares,
 };
 
 fn engine_error(error: EngineError) -> Error {
@@ -37,6 +38,52 @@ fn engine_error(error: EngineError) -> Error {
 
 fn message(value: JsonValue) -> Result<Response> {
     format::json(json!({ "message": value }))
+}
+
+/// Frappe's `_server_messages` wire format: a JSON array of JSON strings.
+fn alert_messages(text: &str, indicator: &str) -> String {
+    let entry = json!({ "message": text, "indicator": indicator, "alert": 1 }).to_string();
+    serde_json::to_string(&vec![entry]).unwrap_or_default()
+}
+
+fn report_cell(row: &sea_orm::QueryResult, column: &str) -> JsonValue {
+    if let Ok(Some(number)) = row.try_get::<Option<i64>>("", column) {
+        return json!(number);
+    }
+    if let Ok(Some(number)) = row.try_get::<Option<f64>>("", column) {
+        return json!(number);
+    }
+    match row.try_get::<Option<String>>("", column) {
+        Ok(Some(text)) => json!(text),
+        _ => JsonValue::Null,
+    }
+}
+
+fn humanize_column(name: &str) -> String {
+    name.split(['_', ' '])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn flag(args: &Args, key: &str, fallback: bool) -> bool {
+    match args.json(key) {
+        Some(JsonValue::Bool(value)) => value,
+        Some(JsonValue::Number(value)) => value.as_i64().unwrap_or(0) != 0,
+        Some(JsonValue::String(text)) => matches!(text.as_str(), "1" | "true" | "True"),
+        _ => fallback,
+    }
+}
+
+fn forbidden(reason: &str) -> Error {
+    Error::CustomError(StatusCode::FORBIDDEN, ErrorDetail::with_reason(reason))
 }
 
 fn missing(param: &str) -> Error {
@@ -90,9 +137,9 @@ impl Args {
         if let Some(value) = self.body.as_ref().and_then(|body| body.get(key)) {
             return Some(value.clone());
         }
-        self.params.get(key).map(|raw| {
-            serde_json::from_str(raw).unwrap_or_else(|_| JsonValue::String(raw.clone()))
-        })
+        self.params
+            .get(key)
+            .map(|raw| serde_json::from_str(raw).unwrap_or_else(|_| JsonValue::String(raw.clone())))
     }
 }
 
@@ -106,22 +153,110 @@ fn as_document(value: JsonValue) -> Option<Document> {
     }
 }
 
-async fn user_from_headers(ctx: &AppContext, headers: &HeaderMap) -> Result<UserContext> {
-    let token = headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .ok_or_else(|| Error::Unauthorized("missing token".into()))?;
-    let jwt_config = ctx.config.get_jwt_config()?;
-    let claims = loco_rs::auth::jwt::JWT::new(&jwt_config.secret)
-        .validate(token)
-        .map_err(|_| Error::Unauthorized("token is not valid".into()))?
-        .claims;
-    let user = crate::models::users::Model::find_by_pid(&ctx.db, &claims.pid)
-        .await
-        .map_err(|_| Error::Unauthorized("Invalid session".into()))?;
-    let roles = authz::roles_for(ctx, &user.email).await?;
-    Ok(UserContext::new(user.email, roles))
+/// Frappe sends `assign_to` either as a JSON string, a real array, or a
+/// single email.
+fn parse_emails(value: Option<JsonValue>) -> Vec<String> {
+    match value {
+        Some(JsonValue::Array(items)) => items
+            .into_iter()
+            .filter_map(|item| item.as_str().map(str::trim).map(str::to_string))
+            .filter(|value| !value.is_empty())
+            .collect(),
+        Some(JsonValue::String(text)) => {
+            let text = text.trim();
+            if text.is_empty() {
+                return Vec::new();
+            }
+            serde_json::from_str::<Vec<String>>(text).unwrap_or_else(|_| vec![text.to_string()])
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn parse_field_list(value: Option<JsonValue>) -> Vec<String> {
+    let split = |text: &str| -> Vec<String> {
+        text.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    match value {
+        Some(JsonValue::Array(items)) => items
+            .iter()
+            .filter_map(|item| item.as_str())
+            .flat_map(split)
+            .collect(),
+        Some(JsonValue::String(text)) => serde_json::from_str::<Vec<String>>(&text)
+            .map(|items| items.iter().flat_map(|item| split(item)).collect())
+            .unwrap_or_else(|_| split(&text)),
+        _ => Vec::new(),
+    }
+}
+
+fn csv_field(text: &str) -> String {
+    if text.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text.to_string()
+    }
+}
+
+fn csv_cell(value: Option<&JsonValue>) -> String {
+    match value {
+        None | Some(JsonValue::Null) => String::new(),
+        Some(JsonValue::String(text)) => text.clone(),
+        Some(JsonValue::Bool(flag)) => (if *flag { "1" } else { "0" }).to_string(),
+        Some(JsonValue::Number(number)) => number.to_string(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// Minimal RFC 4180 reader: quoted cells, doubled quotes, CRLF or LF rows.
+fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut rows = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut cell = String::new();
+    let mut in_quotes = false;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            match ch {
+                '"' if chars.peek() == Some(&'"') => {
+                    chars.next();
+                    cell.push('"');
+                }
+                '"' => in_quotes = false,
+                other => cell.push(other),
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_quotes = true,
+            ',' => row.push(std::mem::take(&mut cell)),
+            '\r' => {}
+            '\n' => {
+                row.push(std::mem::take(&mut cell));
+                rows.push(std::mem::take(&mut row));
+            }
+            other => cell.push(other),
+        }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        rows.push(row);
+    }
+    rows.retain(|cells| cells.iter().any(|cell| !cell.trim().is_empty()));
+    rows
+}
+
+async fn user_from_headers(
+    ctx: &AppContext,
+    headers: &HeaderMap,
+    method: &Method,
+) -> Result<UserContext> {
+    let auth = authz::authenticate(ctx, headers, method).await?;
+    authz::user_context(ctx, &auth).await
 }
 
 async fn call(
@@ -129,6 +264,7 @@ async fn call(
     Path(method): Path<String>,
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
+    http_method: Method,
     body: Bytes,
 ) -> Result<Response> {
     let args = Args::new(query, body);
@@ -138,8 +274,151 @@ async fn call(
     match method.as_str() {
         "frappe.ping" => message(json!("pong")),
 
+        // Desk boot helpers: the desk calls these unconditionally.
+        "frappe.translate.get_boot_translations" => message(json!({})),
+        "frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values" => {
+            message(json!("[]"))
+        }
+        "frappe.core.doctype.user_permission.user_permission.get_current_user_permissions" => {
+            message(json!({}))
+        }
+        "frappe.core.doctype.background_task.background_task.get_recent_tasks" => {
+            message(json!([]))
+        }
+
+        // Workspace companion data: shortcuts (and other widget lists) for the
+        // page the workspace view is drawing.
+        "frappe.desk.desktop.get_desktop_page" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let page_name = args
+                .json("page")
+                .and_then(|page| {
+                    page.get("name")
+                        .and_then(JsonValue::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| "Home".to_string());
+            if !page_name.eq_ignore_ascii_case("home") {
+                return message(json!({}));
+            }
+            let mut shortcuts = Vec::new();
+            for dt in registry.list() {
+                if matches!(
+                    permissions::access(&dt, &user, Action::Read, 0),
+                    permissions::Access::Deny
+                ) {
+                    continue;
+                }
+                let icon = if dt.name.to_ascii_lowercase().contains("settings") {
+                    "settings"
+                } else {
+                    "file"
+                };
+                shortcuts.push(json!({
+                    "name": dt.name,
+                    "label": dt.name,
+                    "type": "DocType",
+                    "link_to": dt.name,
+                    "doc_view": "List",
+                    "icon": icon,
+                    "color": "Grey",
+                    "format": "",
+                    "stats_filter": "",
+                    "restrict_to_domain": "",
+                }));
+            }
+            message(json!({
+                "charts": { "items": [] },
+                "shortcuts": { "items": shortcuts },
+                "cards": { "items": [] },
+                "onboardings": { "items": [] },
+                "quick_lists": { "items": [] },
+                "number_cards": { "items": [] },
+                "custom_blocks": { "items": [] },
+            }))
+        }
+
+        // Client meta bundle: `frappe.desk.form.load.getdoctype`.
+        "frappe.desk.form.load.getdoctype" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let dt = registry
+                .get(doctype)
+                .ok_or_else(|| engine_error(EngineError::NotFound(format!("DocType '{doctype}' not found"))))?;
+            if matches!(
+                permissions::access(&dt, &user, Action::Read, 0),
+                permissions::Access::Deny
+            ) {
+                return Err(engine_error(EngineError::Permission(format!(
+                    "Not permitted to read {doctype}"
+                ))));
+            }
+            let mut docs = vec![crate::desk::meta_doc(&dt)];
+            for field in dt.table_fields() {
+                if let Some(child) = registry.get(field.options.trim()) {
+                    docs.push(crate::desk::meta_doc(&child));
+                }
+            }
+            format::json(json!({
+                "docs": docs,
+                "user_settings": "{}",
+            }))
+        }
+
+        // Single document loader for the form view.
+        "frappe.desk.form.load.getdoc" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let name = args.str("name").ok_or_else(|| missing("name"))?;
+            let doc = document_service::get(db.connection(), &registry, doctype, name, &user)
+                .await
+                .map_err(engine_error)?;
+            let info = crate::comments::docinfo(db.connection(), &registry, &user, doctype, name)
+                .await
+                .map_err(engine_error)?;
+            format::json(json!({
+                "docs": [doc.as_json()],
+                "docinfo": info,
+                "user_settings": "{}",
+            }))
+        }
+
+        // Link field search.
+        "frappe.desk.search.search_link" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let txt = args.str("txt").unwrap_or("");
+            let page_length = args
+                .str("page_length")
+                .and_then(|value| value.trim().parse::<i64>().ok())
+                .filter(|value| *value > 0)
+                .unwrap_or(20);
+            let filters = if txt.is_empty() {
+                JsonValue::Null
+            } else {
+                json!([["name", "like", format!("%{txt}%")]])
+            };
+            let options = ListOptions {
+                limit: page_length,
+                fields: vec!["name".to_string()],
+                filters,
+                ..Default::default()
+            };
+            let (docs, _) = document_service::list(db.connection(), &registry, doctype, &user, &options)
+                .await
+                .map_err(engine_error)?;
+            let results: Vec<JsonValue> = docs
+                .iter()
+                .map(|row| {
+                    let value = row.get("name").and_then(JsonValue::as_str).unwrap_or("");
+                    json!({ "label": value, "value": value })
+                })
+                .collect();
+            message(JsonValue::Array(results))
+        }
+
         "frappe.auth.get_logged_user" => {
-            let user = user_from_headers(&ctx, &headers).await?;
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
             message(json!(user.email))
         }
 
@@ -152,7 +431,7 @@ async fn call(
         }
 
         "frappe.client.get_list" | "frappe.client.get_count" => {
-            let user = user_from_headers(&ctx, &headers).await?;
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
             let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
             let mut options = ListOptions::from_query(&args.params).map_err(engine_error)?;
             if method.ends_with("get_count") {
@@ -169,8 +448,39 @@ async fn call(
             }
         }
 
+        "frappe.utils.global_search.search" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let text = args.str("text").unwrap_or("");
+            let start = args
+                .str("start")
+                .and_then(|value| value.trim().parse().ok())
+                .unwrap_or(0);
+            let limit = args
+                .str("limit")
+                .and_then(|value| value.trim().parse().ok())
+                .unwrap_or(20);
+            let hits = crate::search::global(db.connection(), &registry, &user, text, start, limit)
+                .await
+                .map_err(engine_error)?;
+            message(hits)
+        }
+
+        "frappe.utils.log_error" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let error = args
+                .str("message")
+                .or_else(|| args.str("error"))
+                .unwrap_or("");
+            let method = args
+                .str("method")
+                .or_else(|| args.str("title"))
+                .unwrap_or("");
+            crate::audit::record_error(&ctx, method, error, &user.email).await;
+            message(JsonValue::Null)
+        }
+
         "frappe.client.get" => {
-            let user = user_from_headers(&ctx, &headers).await?;
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
             let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
             let name = args.str("name").ok_or_else(|| missing("name"))?;
             let doc = document_service::get(db.connection(), &registry, doctype, name, &user)
@@ -180,8 +490,8 @@ async fn call(
         }
 
         "frappe.client.insert" => {
-            let user = user_from_headers(&ctx, &headers).await?;
-            let doc = args
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let mut doc = args
                 .json("doc")
                 .and_then(as_document)
                 .ok_or_else(|| missing("doc"))?;
@@ -190,15 +500,45 @@ async fn call(
                 .map(str::to_string)
                 .or_else(|| args.str("doctype").map(str::to_string))
                 .ok_or_else(|| missing("doctype"))?;
-            let created = document_service::create(db.connection(), &registry, &doctype, doc, &user)
+            let is_user = doctype.eq_ignore_ascii_case("User");
+            if is_user {
+                crate::users_sync::validate_create(&doc)?;
+            }
+            crate::comments::prepare_create(db.connection(), &registry, &user, &doctype, &mut doc)
                 .await
                 .map_err(engine_error)?;
+            crate::scripts::before(&ctx, &doctype, "before_insert", &mut doc)
+                .map_err(engine_error)?;
+            crate::scripts::before(&ctx, &doctype, "before_save", &mut doc)
+                .map_err(engine_error)?;
+            let source = doc.clone();
+            let created =
+                document_service::create(db.connection(), &registry, &doctype, doc, &user)
+                    .await
+                    .map_err(engine_error)?;
+            crate::scripts::after(&ctx, &doctype, "after_insert", &created);
+            crate::scripts::maybe_reload(&ctx, &doctype).await?;
+            crate::cache::touch(&ctx, &doctype, created.get_str("name").unwrap_or_default());
+            crate::realtime::publish(
+                &ctx,
+                "create",
+                &doctype,
+                created.get_str("name").unwrap_or_default(),
+                Some(&created.as_json()),
+            );
+            if is_user {
+                let mut merged = created.clone();
+                if let Some(password) = source.get_str("new_password") {
+                    merged.set("new_password", password);
+                }
+                crate::users_sync::finish_create(&ctx, &merged).await?;
+            }
             message(created.as_json())
         }
 
         "frappe.client.update" | "frappe.client.save" => {
-            let user = user_from_headers(&ctx, &headers).await?;
-            let doc = args
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let mut doc = args
                 .json("doc")
                 .and_then(as_document)
                 .ok_or_else(|| missing("doc"))?;
@@ -212,15 +552,35 @@ async fn call(
                 .map(str::to_string)
                 .or_else(|| args.str("name").map(str::to_string))
                 .ok_or_else(|| missing("name"))?;
+            let is_user = doctype.eq_ignore_ascii_case("User");
+            crate::scripts::before_update(
+                &ctx,
+                db.connection(),
+                &registry,
+                &doctype,
+                &name,
+                &mut doc,
+                &user,
+            )
+            .await
+            .map_err(engine_error)?;
+            let source = doc.clone();
             let updated =
                 document_service::update(db.connection(), &registry, &doctype, &name, doc, &user)
                     .await
                     .map_err(engine_error)?;
+            crate::scripts::after(&ctx, &doctype, "on_update", &updated);
+            crate::scripts::maybe_reload(&ctx, &doctype).await?;
+            crate::cache::touch(&ctx, &doctype, &name);
+            crate::realtime::publish(&ctx, "update", &doctype, &name, Some(&updated.as_json()));
+            if is_user {
+                crate::users_sync::finish_update(&ctx, &name, &source).await?;
+            }
             message(updated.as_json())
         }
 
         "frappe.client.set_value" => {
-            let user = user_from_headers(&ctx, &headers).await?;
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
             let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
             let name = args.str("name").ok_or_else(|| missing("name"))?;
             let mut patch = match args.json("fieldname") {
@@ -240,38 +600,120 @@ async fn call(
             if patch.is_empty() {
                 return Err(missing("fieldname"));
             }
+            let is_user = doctype.eq_ignore_ascii_case("User");
+            crate::scripts::before_update(
+                &ctx,
+                db.connection(),
+                &registry,
+                doctype,
+                name,
+                &mut patch,
+                &user,
+            )
+            .await
+            .map_err(engine_error)?;
+            let source = patch.clone();
             let updated =
                 document_service::update(db.connection(), &registry, doctype, name, patch, &user)
                     .await
                     .map_err(engine_error)?;
+            crate::scripts::after(&ctx, doctype, "on_update", &updated);
+            crate::scripts::maybe_reload(&ctx, doctype).await?;
+            crate::cache::touch(&ctx, doctype, name);
+            crate::realtime::publish(&ctx, "update", doctype, name, Some(&updated.as_json()));
+            if is_user {
+                crate::users_sync::finish_update(&ctx, name, &source).await?;
+            }
             message(updated.as_json())
         }
 
         "frappe.client.delete" => {
-            let user = user_from_headers(&ctx, &headers).await?;
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
             let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
             let name = args.str("name").ok_or_else(|| missing("name"))?;
+            let is_user = doctype.eq_ignore_ascii_case("User");
+            if is_user {
+                crate::users_sync::guard_delete(name, &user.email)?;
+            }
+            let blob = crate::controllers::files::blob_url(&ctx, doctype, name).await;
+            if let Ok(mut existing) =
+                document_service::get(db.connection(), &registry, doctype, name, &user).await
+            {
+                crate::scripts::before(&ctx, doctype, "on_trash", &mut existing)
+                    .map_err(engine_error)?;
+            }
             document_service::delete(db.connection(), &registry, doctype, name, &user)
                 .await
                 .map_err(engine_error)?;
+            crate::scripts::maybe_reload(&ctx, doctype).await?;
+            crate::cache::touch(&ctx, doctype, name);
+            crate::realtime::publish(&ctx, "delete", doctype, name, None);
+            if let Some(url) = blob {
+                crate::controllers::files::remove_url(&ctx, &url).await;
+            }
+            if is_user {
+                crate::users_sync::finish_delete(&ctx, name).await?;
+            }
+            message(JsonValue::Null)
+        }
+
+        "frappe.delete_file" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let name = args
+                .str("file_name")
+                .or_else(|| args.str("name"))
+                .ok_or_else(|| missing("file_name"))?;
+            let blob = crate::controllers::files::blob_url(&ctx, "File", name).await;
+            document_service::delete(db.connection(), &registry, "File", name, &user)
+                .await
+                .map_err(engine_error)?;
+            if let Some(url) = blob {
+                crate::controllers::files::remove_url(&ctx, &url).await;
+            }
             message(JsonValue::Null)
         }
 
         "frappe.client.submit" | "frappe.client.cancel" => {
-            let user = user_from_headers(&ctx, &headers).await?;
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
             let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
             let name = args.str("name").ok_or_else(|| missing("name"))?;
-            let doc = if method.ends_with("submit") {
+            let submit = method.ends_with("submit");
+            let event = if submit {
+                "before_submit"
+            } else {
+                "before_cancel"
+            };
+            if let Ok(mut existing) =
+                document_service::get(db.connection(), &registry, doctype, name, &user).await
+            {
+                crate::scripts::before(&ctx, doctype, event, &mut existing)
+                    .map_err(engine_error)?;
+            }
+            let doc = if submit {
                 document_service::submit(db.connection(), &registry, doctype, name, &user).await
             } else {
                 document_service::cancel(db.connection(), &registry, doctype, name, &user).await
             }
             .map_err(engine_error)?;
+            crate::scripts::after(
+                &ctx,
+                doctype,
+                if submit { "on_submit" } else { "on_cancel" },
+                &doc,
+            );
+            crate::cache::touch(&ctx, doctype, name);
+            crate::realtime::publish(
+                &ctx,
+                if submit { "submit" } else { "cancel" },
+                doctype,
+                name,
+                Some(&doc.as_json()),
+            );
             message(doc.as_json())
         }
 
         "frappe.client.rename_doc" => {
-            let user = user_from_headers(&ctx, &headers).await?;
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
             let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
             let old_name = args.str("old_name").ok_or_else(|| missing("old_name"))?;
             let new_name = args.str("new_name").ok_or_else(|| missing("new_name"))?;
@@ -285,8 +727,1203 @@ async fn call(
             )
             .await
             .map_err(engine_error)?;
+            crate::cache::touch(&ctx, doctype, old_name);
+            crate::cache::touch(&ctx, doctype, new_name);
+            crate::realtime::publish(&ctx, "rename", doctype, new_name, None);
             // Frappe's frappe.client.rename_doc returns the new name.
             message(json!(new_name))
+        }
+
+        "frappe.core.doctype.user.user.change_password"
+        | "frappe.core.doctype.user.user.update_password" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            let new_password = args
+                .str("new_password")
+                .ok_or_else(|| missing("new_password"))?;
+            if new_password.chars().count() < 8 {
+                return Err(Error::BadRequest(
+                    "Password must be at least 8 characters".into(),
+                ));
+            }
+            let target = args
+                .str("user")
+                .filter(|email| !email.is_empty() && *email != caller.email)
+                .map(str::to_string);
+            if let Some(target) = target {
+                // Resetting somebody else's password is an administrator action.
+                if !caller.is_admin() {
+                    return Err(Error::CustomError(
+                        StatusCode::FORBIDDEN,
+                        ErrorDetail::with_reason("Not permitted to update another user's password"),
+                    ));
+                }
+                let user = crate::models::users::Model::find_by_email(&ctx.db, &target)
+                    .await
+                    .map_err(|_| Error::BadRequest(format!("User {target} not found")))?;
+                user.into_active_model()
+                    .reset_password(&ctx.db, new_password)
+                    .await?;
+                let _ = crate::sessions::remove_for_user(&ctx, &target, None).await;
+                return message(json!("Password updated"));
+            }
+
+            let user = crate::models::users::Model::find_by_email(&ctx.db, &caller.email)
+                .await
+                .map_err(|_| Error::Unauthorized("Invalid session".into()))?;
+            if method.ends_with("change_password") {
+                let old_password = args
+                    .str("old_password")
+                    .ok_or_else(|| missing("old_password"))?;
+                if !user.verify_password(old_password) {
+                    return Err(Error::BadRequest("Old password is incorrect".into()));
+                }
+            }
+            user.into_active_model()
+                .reset_password(&ctx.db, new_password)
+                .await?;
+            message(json!("Password updated"))
+        }
+
+        "frappe.share.add" | "frappe.share.remove" | "frappe.share.get_users" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let name = args.str("name").ok_or_else(|| missing("name"))?;
+            let dt = registry.get(doctype).ok_or_else(|| {
+                Error::CustomError(
+                    StatusCode::NOT_FOUND,
+                    ErrorDetail::with_reason(format!("DocType {doctype} not found")),
+                )
+            })?;
+            let allowed = caller.is_admin()
+                || permissions::has_action(&dt, &caller, Action::Share)
+                || shares::can_share(db.connection(), &dt.name, name, &caller)
+                    .await
+                    .map_err(engine_error)?;
+            if !allowed {
+                return Err(forbidden("Not permitted to share this document"));
+            }
+
+            if method == "frappe.share.get_users" {
+                return message(JsonValue::Array(
+                    shares::list_for_doc(&ctx, &dt.name, name).await?,
+                ));
+            }
+            if method == "frappe.share.remove" {
+                let who = args.str("user").ok_or_else(|| missing("user"))?;
+                shares::remove(&ctx, &dt.name, name, who).await?;
+                return message(JsonValue::Null);
+            }
+
+            let target = shares::ShareTarget {
+                user_email: args.str("user").unwrap_or("").to_string(),
+                role: args.str("role").unwrap_or("").to_string(),
+                everyone: flag(&args, "everyone", false),
+                read: flag(&args, "read", true),
+                write: flag(&args, "write", false),
+                share: flag(&args, "share", false),
+            };
+            shares::add(&ctx, &dt.name, name, &target).await?;
+            message(json!({
+                "doctype": "DocShare",
+                "share_doctype": dt.name,
+                "docname": name,
+                "user": target.user_email,
+            }))
+        }
+
+        "frappe.add_user_permission"
+        | "frappe.permissions.add_user_permission"
+        | "frappe.remove_user_permission"
+        | "frappe.permissions.remove_user_permission" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            let allow = args.str("allow").ok_or_else(|| missing("allow"))?;
+            let for_value = args.str("for_value").ok_or_else(|| missing("for_value"))?;
+            let applicable_for = args.str("applicable_for").unwrap_or("");
+            let email = args.str("user").unwrap_or(&caller.email).to_string();
+            if !email.eq_ignore_ascii_case(&caller.email) && !caller.is_admin() {
+                return Err(forbidden(
+                    "Not permitted to change another user's permissions",
+                ));
+            }
+            if method.ends_with("remove_user_permission") {
+                crate::user_permissions::remove(&ctx, &email, allow, for_value, applicable_for)
+                    .await?;
+                message(json!({ "message": "User Permission removed" }))
+            } else {
+                crate::user_permissions::add(&ctx, &email, allow, for_value, applicable_for)
+                    .await?;
+                message(json!({ "message": "User Permission added" }))
+            }
+        }
+
+        "frappe.get_user_permissions" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            let rows = crate::user_permissions::list(&ctx, &caller.email).await?;
+            let mut grouped = Map::new();
+            for row in rows {
+                let Some(allow) = row.get("allow").and_then(JsonValue::as_str) else {
+                    continue;
+                };
+                let values = grouped
+                    .entry(allow.to_string())
+                    .or_insert_with(|| JsonValue::Array(Vec::new()));
+                if let (JsonValue::Array(values), Some(value)) =
+                    (values, row.get("for_value").cloned())
+                {
+                    values.push(value);
+                }
+            }
+            message(json!({ "user_permissions": grouped }))
+        }
+
+        "frappe.get_roles" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            message(JsonValue::Array(
+                caller
+                    .roles
+                    .iter()
+                    .map(|role| json!(role))
+                    .collect::<Vec<_>>(),
+            ))
+        }
+
+        "frappe.utils.print_format.download_pdf" | "frappe.typst.download_pdf" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let name = args.str("name").ok_or_else(|| missing("name"))?;
+            let dt = registry
+                .get(doctype)
+                .ok_or_else(|| Error::BadRequest(format!("Unknown DocType '{doctype}'")))?;
+            let doc = document_service::get(db.connection(), &registry, doctype, name, &user)
+                .await
+                .map_err(engine_error)?;
+            let selected_format = args
+                .str("print_format")
+                .or_else(|| args.str("format"))
+                .map(str::to_string);
+
+            let mut pairs: Vec<(String, String)> = Vec::new();
+            let mut rows: Vec<(String, String)> = vec![
+                ("DocType".to_string(), dt.name.clone()),
+                ("Name".to_string(), name.to_string()),
+            ];
+            for field in dt.data_fields() {
+                if field.hidden || field.is_table() {
+                    continue;
+                }
+                let value = match doc.get(&field.fieldname) {
+                    None | Some(JsonValue::Null) => String::new(),
+                    Some(JsonValue::String(text)) => text.clone(),
+                    Some(other) => other.to_string(),
+                };
+                let label = if field.label.is_empty() {
+                    field.fieldname.clone()
+                } else {
+                    field.label.clone()
+                };
+                pairs.push((field.fieldname.clone(), value.clone()));
+                rows.push((label, value));
+            }
+            if let Some(owner) = doc.owner() {
+                rows.push(("Owner".to_string(), owner.to_string()));
+            }
+            if dt.is_submittable {
+                let status = match doc.docstatus() {
+                    1 => "Submitted",
+                    2 => "Cancelled",
+                    _ => "Draft",
+                };
+                rows.push(("Status".to_string(), status.to_string()));
+            }
+
+            let title = dt.name.clone();
+            let source = if let Some(format_name) = selected_format {
+                let fmt_doc = document_service::get(
+                    db.connection(),
+                    &registry,
+                    "Print Format",
+                    &format_name,
+                    &user,
+                )
+                .await
+                .map_err(engine_error)?;
+                if fmt_doc.get_i64("disabled").unwrap_or(0) != 0 {
+                    return Err(Error::BadRequest(format!(
+                        "Print Format {format_name} is disabled"
+                    )));
+                }
+                if let Some(target) = fmt_doc.get_str("doc_type") {
+                    if !target.is_empty() && !target.eq_ignore_ascii_case(doctype) {
+                        return Err(Error::BadRequest(format!(
+                            "Print Format {format_name} is for {target}, not {doctype}"
+                        )));
+                    }
+                }
+                let template = fmt_doc.get_str("template").unwrap_or("").trim();
+                if template.is_empty() {
+                    return Err(Error::BadRequest(format!(
+                        "Print Format {format_name} has no template"
+                    )));
+                }
+                crate::pdf::format_template(doctype, name, &pairs, template)
+            } else {
+                crate::pdf::document_template(&title, &format!("{} · {}", dt.name, name), &rows)
+            };
+            let bytes = crate::pdf::render_pdf(&source)?;
+            let safe = |text: &str| -> String {
+                text.chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '-'
+                        }
+                    })
+                    .collect()
+            };
+            let filename = format!("{}-{}.pdf", safe(&dt.name), safe(name));
+            Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "application/pdf")
+                .header(
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{filename}\""),
+                )
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(Body::from(bytes))
+                .map_err(|err| Error::Message(err.to_string()))?)
+        }
+
+        "frappe.desk.form.save.savedocs" | "frappe.desk.form.save.submit" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let mut doc = args
+                .json("doc")
+                .and_then(as_document)
+                .ok_or_else(|| missing("doc"))?;
+            let action = args
+                .str("action")
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    if method.ends_with("submit") {
+                        "Submit".to_string()
+                    } else {
+                        "Save".to_string()
+                    }
+                });
+            let doctype = doc
+                .get_str("doctype")
+                .map(str::to_string)
+                .ok_or_else(|| missing("doctype"))?;
+            let original_name = doc.name().map(str::to_string);
+            let is_local = doc
+                .get_i64("__islocal")
+                .map(|value| value != 0)
+                .unwrap_or(false)
+                || original_name
+                    .as_deref()
+                    .map(|name| name.starts_with("new-"))
+                    .unwrap_or(true);
+            let is_user = doctype.eq_ignore_ascii_case("User");
+            let localname = if is_local {
+                original_name.clone()
+            } else {
+                None
+            };
+
+            let saved = if is_local {
+                doc.remove("name");
+                doc.remove("__islocal");
+                doc.set("docstatus", json!(0));
+                if is_user {
+                    crate::users_sync::validate_create(&doc)?;
+                }
+                crate::comments::prepare_create(
+                    db.connection(),
+                    &registry,
+                    &user,
+                    &doctype,
+                    &mut doc,
+                )
+                .await
+                .map_err(engine_error)?;
+                crate::scripts::before(&ctx, &doctype, "before_insert", &mut doc)
+                    .map_err(engine_error)?;
+                crate::scripts::before(&ctx, &doctype, "before_save", &mut doc)
+                    .map_err(engine_error)?;
+                let source = doc.clone();
+                let created =
+                    document_service::create(db.connection(), &registry, &doctype, doc, &user)
+                        .await
+                        .map_err(engine_error)?;
+                crate::scripts::after(&ctx, &doctype, "after_insert", &created);
+                if is_user {
+                    let mut merged = created.clone();
+                    if let Some(password) = source.get_str("new_password") {
+                        merged.set("new_password", password);
+                    }
+                    crate::users_sync::finish_create(&ctx, &merged).await?;
+                }
+                created
+            } else {
+                let name = original_name.clone().ok_or_else(|| missing("name"))?;
+                crate::scripts::before_update(
+                    &ctx,
+                    db.connection(),
+                    &registry,
+                    &doctype,
+                    &name,
+                    &mut doc,
+                    &user,
+                )
+                .await
+                .map_err(engine_error)?;
+                let source = doc.clone();
+                let updated =
+                    document_service::update(db.connection(), &registry, &doctype, &name, doc, &user)
+                        .await
+                        .map_err(engine_error)?;
+                crate::scripts::after(&ctx, &doctype, "on_update", &updated);
+                if is_user {
+                    crate::users_sync::finish_update(&ctx, &name, &source).await?;
+                }
+                updated
+            };
+
+            let final_doc = match action.as_str() {
+                "Submit" => {
+                    let name = saved.name().unwrap_or_default().to_string();
+                    document_service::submit(db.connection(), &registry, &doctype, &name, &user)
+                        .await
+                        .map_err(engine_error)?
+                }
+                "Cancel" => {
+                    let name = saved.name().unwrap_or_default().to_string();
+                    document_service::cancel(db.connection(), &registry, &doctype, &name, &user)
+                        .await
+                        .map_err(engine_error)?
+                }
+                _ => saved,
+            };
+
+            crate::scripts::maybe_reload(&ctx, &doctype).await?;
+            let docname = final_doc.name().unwrap_or_default().to_string();
+            crate::cache::touch(&ctx, &doctype, &docname);
+            crate::realtime::publish(
+                &ctx,
+                "update",
+                &doctype,
+                &docname,
+                Some(&final_doc.as_json()),
+            );
+            let info = crate::comments::docinfo(db.connection(), &registry, &user, &doctype, &docname)
+                .await
+                .unwrap_or(JsonValue::Null);
+            let mut out = final_doc.as_json();
+            if let (Some(map), Some(local)) = (out.as_object_mut(), localname) {
+                map.insert("localname".to_string(), json!(local));
+            }
+            let status = if action == "Submit" { "Submitted" } else { "Saved" };
+            let indicator = if action == "Submit" { "green" } else { "green" };
+            format::json(json!({
+                "docs": [out],
+                "docinfo": info,
+                "user_settings": "{}",
+                "_server_messages": alert_messages(status, indicator),
+            }))
+        }
+
+        "frappe.desk.form.save.cancel" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let name = args.str("name").ok_or_else(|| missing("name"))?;
+            let cancelled =
+                document_service::cancel(db.connection(), &registry, doctype, name, &user)
+                    .await
+                    .map_err(engine_error)?;
+            let info = crate::comments::docinfo(db.connection(), &registry, &user, doctype, name)
+                .await
+                .unwrap_or(JsonValue::Null);
+            format::json(json!({
+                "docs": [cancelled.as_json()],
+                "docinfo": info,
+                "_server_messages": alert_messages("Cancelled", "red"),
+            }))
+        }
+
+        "frappe.desk.form.load.get_docinfo" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let name = args.str("name").ok_or_else(|| missing("name"))?;
+            let info = crate::comments::docinfo(db.connection(), &registry, &user, doctype, name)
+                .await
+                .map_err(engine_error)?;
+            format::json(json!({
+                "message": info,
+                "docinfo": info,
+                "docs": [],
+            }))
+        }
+
+        "frappe.desk.form.assign_to.add" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args
+                .str("doctype")
+                .ok_or_else(|| missing("doctype"))?
+                .to_string();
+            let name = args.str("name").ok_or_else(|| missing("name"))?.to_string();
+            document_service::get(db.connection(), &registry, &doctype, &name, &user)
+                .await
+                .map_err(engine_error)?;
+            let emails = parse_emails(args.json("assign_to"));
+            if emails.is_empty() {
+                return Err(missing("assign_to"));
+            }
+            let description = args
+                .str("description")
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("Assignment for {doctype} {name}"));
+            let priority = args.str("priority").unwrap_or("Medium").to_string();
+            let date = args.str("date").unwrap_or("").to_string();
+            let mut created = Vec::new();
+            for email in &emails {
+                let todo = Document::from_value(json!({
+                    "description": description,
+                    "status": "Open",
+                    "priority": priority,
+                    "date": date,
+                    "allocated_to": email,
+                    "reference_type": doctype,
+                    "reference_name": name,
+                }));
+                let saved =
+                    document_service::create(db.connection(), &registry, "ToDo", todo, &user)
+                        .await
+                        .map_err(engine_error)?;
+                if let Some(todo_name) = saved.name() {
+                    created.push(JsonValue::String(todo_name.to_string()));
+                }
+                let mut note = Document::from_value(json!({
+                    "comment_type": "Assignment",
+                    "content": format!("{} assigned via {}", email, user.email),
+                    "reference_doctype": doctype,
+                    "reference_name": name,
+                }));
+                crate::comments::prepare_create(
+                    db.connection(),
+                    &registry,
+                    &user,
+                    "Comment",
+                    &mut note,
+                )
+                .await
+                .map_err(engine_error)?;
+                let _ =
+                    document_service::create(db.connection(), &registry, "Comment", note, &user)
+                        .await;
+                let subject = format!("Assignment: {doctype} {name}");
+                crate::mail::notify(
+                    &ctx,
+                    std::slice::from_ref(email),
+                    &subject,
+                    &format!("{description}\n\nAssigned by {}", user.email),
+                    Some((&doctype, &name)),
+                )
+                .await;
+            }
+            message(JsonValue::Array(created))
+        }
+
+        "frappe.desk.form.assign_to.remove" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args
+                .str("doctype")
+                .ok_or_else(|| missing("doctype"))?
+                .to_string();
+            let name = args.str("name").ok_or_else(|| missing("name"))?.to_string();
+            let emails = parse_emails(args.json("assign_to"));
+            if emails.is_empty() {
+                return Err(missing("assign_to"));
+            }
+            let options = ListOptions {
+                limit: 200,
+                fields: vec!["name".to_string(), "allocated_to".to_string()],
+                filters: json!([
+                    ["reference_type", "=", doctype],
+                    ["reference_name", "=", name],
+                ]),
+                ..Default::default()
+            };
+            let (rows, _) =
+                document_service::list(db.connection(), &registry, "ToDo", &user, &options)
+                    .await
+                    .map_err(engine_error)?;
+            let mut removed = Vec::new();
+            for row in rows {
+                let allocated = row.get("allocated_to").and_then(|v| v.as_str());
+                if !emails.is_empty()
+                    && !allocated
+                        .map(|email| emails.iter().any(|e| e == email))
+                        .unwrap_or(false)
+                {
+                    continue;
+                }
+                if let Some(todo_name) = row.get("name").and_then(|v| v.as_str()) {
+                    document_service::delete(db.connection(), &registry, "ToDo", todo_name, &user)
+                        .await
+                        .map_err(engine_error)?;
+                    removed.push(JsonValue::String(todo_name.to_string()));
+                }
+            }
+            message(JsonValue::Array(removed))
+        }
+
+        "frappe.client.add_tag" | "frappe.desk.doctype.tag.tag.add_tag" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let tag = args.str("tag").ok_or_else(|| missing("tag"))?.to_string();
+            let doctype = args
+                .str("dt")
+                .or_else(|| args.str("doctype"))
+                .ok_or_else(|| missing("dt"))?
+                .to_string();
+            let name = args
+                .str("dn")
+                .or_else(|| args.str("docname"))
+                .ok_or_else(|| missing("dn"))?
+                .to_string();
+            document_service::get(db.connection(), &registry, &doctype, &name, &user)
+                .await
+                .map_err(engine_error)?;
+            let link = Document::from_value(json!({
+                "tag": tag,
+                "document_type": doctype,
+                "document_name": name,
+            }));
+            document_service::create(db.connection(), &registry, "Tag Link", link, &user)
+                .await
+                .map_err(engine_error)?;
+            let tags = crate::comments::docinfo(db.connection(), &registry, &user, &doctype, &name)
+                .await
+                .map_err(engine_error)?;
+            message(tags.get("tags").cloned().unwrap_or_else(|| json!([])))
+        }
+
+        "frappe.client.remove_tag" | "frappe.desk.doctype.tag.tag.remove_tag" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let tag = args.str("tag").ok_or_else(|| missing("tag"))?.to_string();
+            let doctype = args
+                .str("dt")
+                .or_else(|| args.str("doctype"))
+                .ok_or_else(|| missing("dt"))?
+                .to_string();
+            let name = args
+                .str("dn")
+                .or_else(|| args.str("docname"))
+                .ok_or_else(|| missing("dn"))?
+                .to_string();
+            let options = ListOptions {
+                limit: 200,
+                fields: vec!["name".to_string()],
+                filters: json!([
+                    ["tag", "=", tag],
+                    ["document_type", "=", doctype],
+                    ["document_name", "=", name],
+                ]),
+                ..Default::default()
+            };
+            let (rows, _) =
+                document_service::list(db.connection(), &registry, "Tag Link", &user, &options)
+                    .await
+                    .map_err(engine_error)?;
+            for row in rows {
+                if let Some(link_name) = row.get("name").and_then(|v| v.as_str()) {
+                    document_service::delete(
+                        db.connection(),
+                        &registry,
+                        "Tag Link",
+                        link_name,
+                        &user,
+                    )
+                    .await
+                    .map_err(engine_error)?;
+                }
+            }
+            let tags = crate::comments::docinfo(db.connection(), &registry, &user, &doctype, &name)
+                .await
+                .map_err(engine_error)?;
+            message(tags.get("tags").cloned().unwrap_or_else(|| json!([])))
+        }
+
+        "frappe.desk.query_report.run" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let report_name = args
+                .str("report_name")
+                .or_else(|| args.str("name"))
+                .ok_or_else(|| missing("report_name"))?
+                .to_string();
+            let report =
+                document_service::get(db.connection(), &registry, "Report", &report_name, &user)
+                    .await
+                    .map_err(engine_error)?;
+            if report.get_i64("disabled").unwrap_or(0) != 0 {
+                return Err(Error::BadRequest(format!(
+                    "Report {report_name} is disabled"
+                )));
+            }
+            let kind = report.get_str("report_type").unwrap_or("Query Report");
+            if !kind.eq_ignore_ascii_case("Query Report") {
+                return Err(Error::BadRequest(format!(
+                    "Report type '{kind}' is not supported; use a Query Report"
+                )));
+            }
+            let query = report
+                .get_str("query")
+                .unwrap_or("")
+                .trim()
+                .trim_end_matches(';')
+                .trim()
+                .to_string();
+            let first = query
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_uppercase();
+            if !(first == "SELECT" || first == "WITH") || query.contains(';') {
+                return Err(Error::BadRequest(
+                    "Query reports must be a single SELECT statement".into(),
+                ));
+            }
+            let rows = db
+                .connection()
+                .query_all_raw(Statement::from_string(DbBackend::Sqlite, query))
+                .await
+                .map_err(|err| {
+                    tracing::error!("query report {report_name} failed: {err}");
+                    Error::BadRequest(format!("Query failed: {err}"))
+                })?;
+            let columns = rows
+                .first()
+                .map(|row| row.column_names())
+                .unwrap_or_default();
+            let result: Vec<JsonValue> = rows
+                .iter()
+                .take(2000)
+                .map(|row| {
+                    let mut obj = Map::new();
+                    for column in &columns {
+                        obj.insert(column.clone(), report_cell(row, column));
+                    }
+                    JsonValue::Object(obj)
+                })
+                .collect();
+            let columns_meta: Vec<JsonValue> = columns
+                .iter()
+                .map(|column| {
+                    json!({
+                        "label": humanize_column(column),
+                        "fieldname": column,
+                        "fieldtype": "Data",
+                    })
+                })
+                .collect();
+            message(json!({
+                "report_name": report_name,
+                "columns": columns_meta,
+                "result": result,
+            }))
+        }
+
+        "frappe.desk.listview.get_saved_filters" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args
+                .str("doctype")
+                .ok_or_else(|| missing("doctype"))?
+                .to_string();
+            let options = ListOptions {
+                limit: 100,
+                fields: vec![
+                    "name".to_string(),
+                    "reference_doctype".to_string(),
+                    "user".to_string(),
+                    "filter_name".to_string(),
+                    "filters".to_string(),
+                ],
+                filters: json!([
+                    ["reference_doctype", "=", doctype],
+                    ["user", "=", user.email],
+                ]),
+                ..Default::default()
+            };
+            let (rows, _) =
+                document_service::list(db.connection(), &registry, "List Filter", &user, &options)
+                    .await
+                    .map_err(engine_error)?;
+            message(JsonValue::Array(rows))
+        }
+
+        "frappe.desk.listview.save_filter" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args
+                .str("doctype")
+                .ok_or_else(|| missing("doctype"))?
+                .to_string();
+            if registry.get(&doctype).is_none() {
+                return Err(Error::BadRequest(format!("Unknown DocType '{doctype}'")));
+            }
+            let raw = args.json("filters").unwrap_or_else(|| json!([]));
+            let filters = match raw {
+                JsonValue::String(text) => serde_json::from_str::<JsonValue>(&text)
+                    .map_err(|_| Error::BadRequest("filters must be a JSON array".into()))?,
+                other => other,
+            };
+            if !filters.is_array() {
+                return Err(Error::BadRequest("filters must be a JSON array".into()));
+            }
+            let filter_name = args.str("filter_name").unwrap_or("").to_string();
+            let doc = Document::from_value(json!({
+                "reference_doctype": doctype,
+                "user": user.email,
+                "filter_name": filter_name,
+                "filters": filters.to_string(),
+            }));
+            let saved =
+                document_service::create(db.connection(), &registry, "List Filter", doc, &user)
+                    .await
+                    .map_err(engine_error)?;
+            message(saved.as_json())
+        }
+
+        "frappe.desk.listview.delete_filter" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let name = args
+                .str("name")
+                .or_else(|| args.str("filter"))
+                .ok_or_else(|| missing("name"))?
+                .to_string();
+            document_service::get(db.connection(), &registry, "List Filter", &name, &user)
+                .await
+                .map_err(engine_error)?;
+            document_service::delete(db.connection(), &registry, "List Filter", &name, &user)
+                .await
+                .map_err(engine_error)?;
+            message(json!({"name": name, "deleted": true}))
+        }
+
+        "frappe.desk.reportview.export_query" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let mut options = ListOptions::from_query(&args.params).map_err(engine_error)?;
+            let mut fields = parse_field_list(args.json("fields"));
+            if fields.is_empty() {
+                fields = vec!["name".to_string()];
+            }
+            options.fields = fields.clone();
+            options.limit_start = 0;
+            let bounded =
+                args.params.contains_key("limit_page_length") || args.params.contains_key("limit");
+            options.limit = if bounded {
+                options.limit.min(10_000)
+            } else {
+                10_000
+            };
+            let (rows, _) =
+                document_service::list(db.connection(), &registry, doctype, &user, &options)
+                    .await
+                    .map_err(engine_error)?;
+            let mut csv = String::new();
+            let header: Vec<String> = fields.iter().map(|field| csv_field(field)).collect();
+            csv.push_str(&header.join(","));
+            csv.push('\n');
+            for row in &rows {
+                let cells: Vec<String> = fields
+                    .iter()
+                    .map(|field| csv_field(&csv_cell(row.get(field))))
+                    .collect();
+                csv.push_str(&cells.join(","));
+                csv.push('\n');
+            }
+            let file_name = format!(
+                "{}-{}.csv",
+                doctype,
+                chrono::Utc::now().format("%Y%m%d-%H%M%S")
+            );
+            let file_url =
+                super::files::store_private_file(&ctx, &user, &file_name, csv.as_bytes()).await?;
+            message(json!({
+                "file_url": file_url,
+                "file_name": file_name,
+                "rows": rows.len(),
+            }))
+        }
+
+        "frappe.core.doctype.data_import.data_import.import_file" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args
+                .str("doctype")
+                .ok_or_else(|| missing("doctype"))?
+                .to_string();
+            if doctype.eq_ignore_ascii_case("User") {
+                return Err(Error::BadRequest(
+                    "Importing User records is not supported; create users through the Desk".into(),
+                ));
+            }
+            let dt = document_service::meta(&registry, &doctype).map_err(engine_error)?;
+            if dt.istable {
+                return Err(Error::BadRequest(
+                    "Child tables cannot be imported on their own".into(),
+                ));
+            }
+            let content = args.str("content").ok_or_else(|| missing("content"))?;
+            if content.len() > 8 * 1024 * 1024 {
+                return Err(Error::BadRequest(
+                    "CSV payload is too large (limit 8 MB)".into(),
+                ));
+            }
+            let mut grid = parse_csv(content);
+            if grid.is_empty() {
+                return Err(Error::BadRequest("CSV is empty".into()));
+            }
+            let header = grid.remove(0);
+            let mut ignored: Vec<String> = Vec::new();
+            let columns: Vec<(usize, String)> = header
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, raw)| {
+                    let fieldname = raw.trim().to_string();
+                    if fieldname.is_empty() {
+                        return None;
+                    }
+                    match dt.field(&fieldname) {
+                        Some(_) => Some((idx, fieldname)),
+                        None => {
+                            ignored.push(fieldname);
+                            None
+                        }
+                    }
+                })
+                .collect();
+            if columns.is_empty() {
+                return Err(Error::BadRequest(
+                    "CSV header does not match any field of the DocType".into(),
+                ));
+            }
+            let mut success = 0u32;
+            let mut errors: Vec<JsonValue> = Vec::new();
+            for (offset, row) in grid.iter().take(5000).enumerate() {
+                let mut doc = Document::new();
+                doc.set("doctype", json!(doctype));
+                for (idx, fieldname) in &columns {
+                    if let Some(value) = row.get(*idx) {
+                        let value = value.trim();
+                        if !value.is_empty() {
+                            doc.set(fieldname, json!(value));
+                        }
+                    }
+                }
+                let outcome = async {
+                    crate::comments::prepare_create(
+                        db.connection(),
+                        &registry,
+                        &user,
+                        &doctype,
+                        &mut doc,
+                    )
+                    .await?;
+                    crate::scripts::before(&ctx, &doctype, "before_insert", &mut doc)?;
+                    crate::scripts::before(&ctx, &doctype, "before_save", &mut doc)?;
+                    let created =
+                        document_service::create(db.connection(), &registry, &doctype, doc, &user)
+                            .await?;
+                    crate::scripts::after(&ctx, &doctype, "after_insert", &created);
+                    crate::cache::touch(
+                        &ctx,
+                        &doctype,
+                        created.get_str("name").unwrap_or_default(),
+                    );
+                    crate::realtime::publish(
+                        &ctx,
+                        "create",
+                        &doctype,
+                        created.get_str("name").unwrap_or_default(),
+                        Some(&created.as_json()),
+                    );
+                    Ok::<_, EngineError>(())
+                }
+                .await;
+                match outcome {
+                    Ok(()) => success += 1,
+                    Err(err) => errors.push(json!({
+                        "row": offset + 2,
+                        "error": err.to_string(),
+                    })),
+                }
+            }
+            message(json!({
+                "doctype": doctype,
+                "success": success,
+                "failed": errors.len(),
+                "errors": errors,
+                "ignored_columns": ignored,
+            }))
+        }
+
+        "frappe.model.workflow.get_transitions" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let docname = args.str("docname").or_else(|| args.str("name"));
+            let result =
+                crate::workflow::transitions(db.connection(), &registry, &user, doctype, docname)
+                    .await
+                    .map_err(engine_error)?;
+            message(result)
+        }
+
+        "frappe.model.workflow.apply_workflow" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+            let name = args
+                .str("docname")
+                .or_else(|| args.str("name"))
+                .ok_or_else(|| missing("docname"))?;
+            let action = args.str("action").ok_or_else(|| missing("action"))?;
+            let doc = crate::workflow::apply(
+                &ctx,
+                db.connection(),
+                &registry,
+                &user,
+                doctype,
+                name,
+                action,
+            )
+            .await
+            .map_err(engine_error)?;
+            message(doc)
+        }
+
+        "frappe.client.bulk_update" | "frappe.desk.reportview.bulk_update" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            let doctype = args
+                .str("doctype")
+                .ok_or_else(|| missing("doctype"))?
+                .to_string();
+            let fieldname = args
+                .str("fieldname")
+                .or_else(|| args.str("field"))
+                .ok_or_else(|| missing("fieldname"))?
+                .to_string();
+            let value = args.json("value").unwrap_or(JsonValue::Null);
+            let names = parse_emails(args.json("docnames").or_else(|| args.json("docs")));
+            if names.is_empty() {
+                return Err(missing("docnames"));
+            }
+            let mut updated = 0u32;
+            let mut errors: Vec<JsonValue> = Vec::new();
+            for name in &names {
+                let mut patch = Document::new();
+                patch.set(&fieldname, value.clone());
+                match document_service::update(
+                    db.connection(),
+                    &registry,
+                    &doctype,
+                    name,
+                    patch,
+                    &user,
+                )
+                .await
+                {
+                    Ok(doc) => {
+                        updated += 1;
+                        crate::cache::touch(&ctx, &doctype, name);
+                        crate::realtime::publish(
+                            &ctx,
+                            "update",
+                            &doctype,
+                            name,
+                            Some(&doc.as_json()),
+                        );
+                    }
+                    Err(err) => errors.push(json!({
+                        "name": name,
+                        "error": err.to_string(),
+                    })),
+                }
+            }
+            message(json!({
+                "updated": updated,
+                "failed": errors.len(),
+                "errors": errors,
+            }))
+        }
+
+        "rweb.scheduler.run_job" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            if !user.is_admin() {
+                return Err(forbidden("Only administrators can run scheduled jobs"));
+            }
+            let name = args
+                .str("scheduled_job_type")
+                .or_else(|| args.str("name"))
+                .ok_or_else(|| missing("scheduled_job_type"))?;
+            let result = crate::scheduler::run_named(&ctx, name)
+                .await
+                .map_err(engine_error)?;
+            message(result)
+        }
+
+        "rweb.queue.enqueue" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            if !user.is_admin() {
+                return Err(forbidden("Only administrators can enqueue jobs"));
+            }
+            let method = args.str("method").ok_or_else(|| missing("method"))?;
+            let job_args = args.json("args").unwrap_or_else(|| json!({}));
+            let max_retries = args
+                .str("max_retries")
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(3);
+            let delay = args
+                .str("delay")
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            let job = crate::scheduler::enqueue(&ctx, method, job_args, max_retries, delay)
+                .await
+                .map_err(engine_error)?;
+            message(job)
+        }
+
+        "rweb.queue.run_job" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            if !user.is_admin() {
+                return Err(forbidden("Only administrators can run jobs"));
+            }
+            let name = args
+                .str("job")
+                .or_else(|| args.str("name"))
+                .ok_or_else(|| missing("job"))?;
+            let result = crate::scheduler::run_queued(&ctx, name)
+                .await
+                .map_err(engine_error)?;
+            message(result)
+        }
+
+        "rweb.email.enqueue" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            if !user.is_admin() {
+                return Err(forbidden("Only administrators can queue email"));
+            }
+            let recipients = args
+                .str("recipients")
+                .ok_or_else(|| missing("recipients"))?;
+            let subject = args.str("subject").ok_or_else(|| missing("subject"))?;
+            let body = args.str("message").ok_or_else(|| missing("message"))?;
+            let reference = match (args.str("reference_doctype"), args.str("reference_name")) {
+                (Some(doctype), Some(name)) => Some((doctype, name)),
+                _ => None,
+            };
+            let queued = crate::mail::enqueue(
+                &ctx,
+                recipients,
+                subject,
+                body,
+                reference,
+                args.str("send_after"),
+            )
+            .await
+            .map_err(engine_error)?;
+            message(queued)
+        }
+
+        "rweb.email.send" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            if !user.is_admin() {
+                return Err(forbidden("Only administrators can send email"));
+            }
+            let name = args
+                .str("name")
+                .or_else(|| args.str("email_queue"))
+                .ok_or_else(|| missing("name"))?;
+            let result = crate::mail::send_named(&ctx, name)
+                .await
+                .map_err(engine_error)?;
+            message(result)
+        }
+
+        "frappe.email.queue.flush" => {
+            let user = user_from_headers(&ctx, &headers, &http_method).await?;
+            if !user.is_admin() {
+                return Err(forbidden("Only administrators can flush the email queue"));
+            }
+            let result = crate::mail::flush(&ctx).await.map_err(engine_error)?;
+            message(result)
+        }
+
+        "frappe.schema.migration_status" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            if !(caller.is_admin() || caller.has_role("System Manager")) {
+                return Err(forbidden(
+                    "Only System Manager can inspect schema migrations",
+                ));
+            }
+            message(crate::schema_migrations::status(&db).await?)
+        }
+
+        "frappe.cache.get_value" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            let key = args.str("key").ok_or_else(|| missing("key"))?;
+            message(crate::cache::get(&ctx, &caller.email, key).unwrap_or(JsonValue::Null))
+        }
+
+        "frappe.cache.set_value" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            let key = args.str("key").ok_or_else(|| missing("key"))?;
+            let value = args.json("value").unwrap_or(JsonValue::Null);
+            let ttl = crate::cache::ttl_from(&args.params);
+            let tags = crate::cache::tags_for(args.str("doctype"), args.str("docname"));
+            crate::cache::set(&ctx, &caller.email, key, value, ttl, tags);
+            message(json!(true))
+        }
+
+        "frappe.cache.delete_value" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            let key = args.str("key").ok_or_else(|| missing("key"))?;
+            message(json!(crate::cache::delete(&ctx, &caller.email, key)))
+        }
+
+        "frappe.cache.stats" | "frappe.cache.clear" | "frappe.cache.invalidate" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            if !(caller.is_admin() || caller.has_role("System Manager")) {
+                return Err(forbidden(
+                    "Only System Manager can inspect or flush the cache",
+                ));
+            }
+            if method.ends_with("stats") {
+                message(crate::cache::stats(&ctx))
+            } else if method.ends_with("clear") {
+                message(json!(crate::cache::clear(&ctx)))
+            } else {
+                let doctype = args.str("doctype").ok_or_else(|| missing("doctype"))?;
+                let removed = match args.str("name") {
+                    Some(name) => crate::cache::invalidate_doc(&ctx, doctype, name),
+                    None => crate::cache::invalidate_doctype(&ctx, doctype),
+                };
+                message(json!(removed))
+            }
+        }
+
+        "frappe.scripts.reload" => {
+            let caller = user_from_headers(&ctx, &headers, &http_method).await?;
+            if !(caller.is_admin() || caller.has_role("System Manager")) {
+                return Err(forbidden("Only System Manager can reload server scripts"));
+            }
+            crate::scripts::reload(&ctx).await?;
+            message(json!({ "reloaded": true }))
+        }
+
+        other if other.starts_with("script.") => {
+            user_from_headers(&ctx, &headers, &http_method).await?;
+            let name = &other["script.".len()..];
+            let payload = crate::scripts::args_object(&args.params, args.body.as_ref());
+            let result = crate::scripts::run_method(&ctx, name, payload).map_err(engine_error)?;
+            message(result)
         }
 
         other => Err(Error::CustomError(

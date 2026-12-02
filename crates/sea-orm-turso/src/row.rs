@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
+use crate::connection::ColumnType;
 use sea_orm::{ProxyRow, Value as SeaValue};
+use std::collections::BTreeMap;
 use turso::{Row, Value as TursoValue};
-use crate::connection::{ColumnType};
 
 /// Convert a Turso Row to a SeaORM ProxyRow
 pub fn row_to_proxy_row(
@@ -20,12 +20,15 @@ pub fn row_to_proxy_row(
             format!("col_{}", i)
         };
 
-        let val = row.get_value(i)
+        let val = row
+            .get_value(i)
             .map_err(|e| format!("Failed to get column {}: {}", col_name, e))?;
 
-        let col_type = table_names
-            .iter()
-            .find_map(|t| schema_cache.get(t.as_str()).and_then(|cols| cols.get(&col_name)));
+        let col_type = table_names.iter().find_map(|t| {
+            schema_cache
+                .get(t.as_str())
+                .and_then(|cols| cols.get(&col_name))
+        });
         // Only trust the declared column type; name-based guessing turns
         // arbitrary integer columns (is_active, has_discount, ...) into booleans.
         let is_bool = matches!(col_type, Some(ColumnType::Boolean));
@@ -55,9 +58,7 @@ fn turso_value_to_sea_value_typed(val: TursoValue, is_bool: bool) -> Result<SeaV
                 Ok(SeaValue::Double(Some(f)))
             }
         }
-        TursoValue::Text(s) => {
-            Ok(SeaValue::String(Some(s)))
-        }
+        TursoValue::Text(s) => Ok(SeaValue::String(Some(s))),
         TursoValue::Blob(b) => Ok(SeaValue::Bytes(Some(b))),
     }
 }
@@ -114,9 +115,15 @@ pub fn turso_value_to_sea_value(val: TursoValue) -> Result<SeaValue, String> {
 /// Convert a SeaORM Statement to SQL string and parameters for Turso
 pub fn statement_to_sql(stmt: &sea_orm::Statement) -> (String, Vec<TursoValue>) {
     let sql = stmt.sql.clone();
-    let params = stmt.values.as_ref().map(|v| {
-        v.0.iter().map(|v| sea_value_to_turso_value(v.clone())).collect()
-    }).unwrap_or_default();
+    let params = stmt
+        .values
+        .as_ref()
+        .map(|v| {
+            v.0.iter()
+                .map(|v| sea_value_to_turso_value(v.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
 
     (sql, params)
 }
@@ -150,7 +157,9 @@ pub fn sea_value_to_turso_value(val: SeaValue) -> TursoValue {
         SeaValue::String(None) => TursoValue::Null,
         SeaValue::Bytes(Some(b)) => TursoValue::Blob((*b).to_vec()),
         SeaValue::Bytes(None) => TursoValue::Null,
-        SeaValue::ChronoDateTime(Some(dt)) => TursoValue::Text(dt.format("%Y-%m-%d %H:%M:%S").to_string()),
+        SeaValue::ChronoDateTime(Some(dt)) => {
+            TursoValue::Text(dt.format("%Y-%m-%d %H:%M:%S").to_string())
+        }
         SeaValue::ChronoDateTime(None) => TursoValue::Null,
         SeaValue::ChronoDateTimeWithTimeZone(Some(dt)) => TursoValue::Text(dt.to_rfc3339()),
         SeaValue::ChronoDateTimeWithTimeZone(None) => TursoValue::Null,
@@ -176,10 +185,22 @@ mod tests {
 
     #[test]
     fn test_sea_value_to_turso_value() {
-        assert!(matches!(sea_value_to_turso_value(SeaValue::Bool(Some(true))), TursoValue::Integer(1)));
-        assert!(matches!(sea_value_to_turso_value(SeaValue::Bool(None)), TursoValue::Null));
-        assert!(matches!(sea_value_to_turso_value(SeaValue::BigInt(Some(42))), TursoValue::Integer(42)));
-        assert!(matches!(sea_value_to_turso_value(SeaValue::Double(Some(3.14))), TursoValue::Real(3.14)));
+        assert!(matches!(
+            sea_value_to_turso_value(SeaValue::Bool(Some(true))),
+            TursoValue::Integer(1)
+        ));
+        assert!(matches!(
+            sea_value_to_turso_value(SeaValue::Bool(None)),
+            TursoValue::Null
+        ));
+        assert!(matches!(
+            sea_value_to_turso_value(SeaValue::BigInt(Some(42))),
+            TursoValue::Integer(42)
+        ));
+        assert!(matches!(
+            sea_value_to_turso_value(SeaValue::Double(Some(3.14))),
+            TursoValue::Real(3.14)
+        ));
     }
 
     #[test]
@@ -213,7 +234,8 @@ mod tests {
     #[test]
     fn test_turso_text_to_datetime() {
         // Text values always return String - entity models use String for date columns
-        let val = turso_value_to_sea_value(TursoValue::Text("2026-09-13T10:30:00+00:00".into())).unwrap();
+        let val =
+            turso_value_to_sea_value(TursoValue::Text("2026-09-13T10:30:00+00:00".into())).unwrap();
         assert!(matches!(val, SeaValue::String(Some(_))));
     }
 

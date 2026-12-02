@@ -1,6 +1,5 @@
 use async_trait::async_trait;
 use loco_rs::{
-    Error,
     app::{AppContext, Hooks, Initializer},
     bgworker::Queue,
     boot::{create_app, BootResult, StartMode},
@@ -9,18 +8,18 @@ use loco_rs::{
     db::{self, truncate_table},
     environment::Environment,
     task::Tasks,
-    Result,
+    Error, Result,
 };
 use migration::Migrator;
 use std::path::Path;
 
+#[cfg(feature = "full")]
+use crate::workers::downloader::DownloadWorker;
 #[allow(unused_imports)]
 use crate::{
     controllers, doctype::DocTypeRegistry, initializers, models::_entities::users, shared, tasks,
     turso_db::TursoDb,
 };
-#[cfg(feature = "full")]
-use crate::workers::downloader::DownloadWorker;
 #[cfg(feature = "full")]
 use loco_rs::bgworker::BackgroundWorker;
 
@@ -41,7 +40,11 @@ impl Hooks for App {
         )
     }
 
-    async fn boot(mode: StartMode, environment: &Environment, config: Config) -> Result<BootResult> {
+    async fn boot(
+        mode: StartMode,
+        environment: &Environment,
+        config: Config,
+    ) -> Result<BootResult> {
         create_app::<Self, Migrator>(mode, environment, config).await
     }
 
@@ -53,7 +56,8 @@ impl Hooks for App {
         tracing::info!(path = db.path(), mvcc = true, "Turso database ready");
         ctx.shared_store.insert(db);
         #[cfg(feature = "full")]
-        ctx.shared_store.insert(crate::devtools::ProcessManager::new());
+        ctx.shared_store
+            .insert(crate::devtools::ProcessManager::new());
         Ok(ctx)
     }
 
@@ -65,15 +69,23 @@ impl Hooks for App {
         let routes = AppRoutes::with_default_routes()
             .add_route(controllers::auth::routes())
             .add_route(controllers::health::routes())
+            .add_route(crate::realtime::routes())
             .add_route(controllers::doctype::routes())
             .add_route(controllers::resource::routes())
             .add_route(controllers::method::routes())
+            .add_route(controllers::api_v2::routes())
+            .add_route(controllers::files::upload_routes())
+            .add_route(controllers::files::routes())
             // The Desk bundle lives at /admin and calls the API under its base.
             .add_route(controllers::auth::admin_routes())
             .add_route(controllers::doctype::admin_routes())
             .add_route(controllers::resource::admin_routes())
             .add_route(controllers::method::admin_routes())
+            .add_route(controllers::api_v2::admin_routes())
+            .add_route(controllers::files::admin_upload_routes())
+            .add_route(crate::realtime::admin_routes())
             .add_route(crate::admin::routes())
+            .add_route(crate::desk::routes())
             .add_route(crate::frontend::routes());
         // Full variant adds terminal-free dev services (process supervisor).
         #[cfg(feature = "full")]
@@ -83,11 +95,18 @@ impl Hooks for App {
         routes
     }
 
-    fn middlewares(ctx: &AppContext) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
+    fn middlewares(
+        ctx: &AppContext,
+    ) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
         let mut stack = loco_rs::controller::middleware::default_middleware_stack(ctx);
         stack.push(Box::new(crate::metrics::RequestMetrics));
-        stack.push(Box::new(crate::frappe_errors::FrappeErrors));
+        stack.push(Box::new(crate::rate_limit::RateLimit(ctx.clone())));
+        stack.push(Box::new(crate::frappe_errors::FrappeErrors(ctx.clone())));
         stack
+    }
+
+    async fn after_routes(router: axum::Router, ctx: &AppContext) -> Result<axum::Router> {
+        Ok(controllers::api_v2::trailing_routes(router, ctx.clone()))
     }
 
     async fn connect_workers(_ctx: &AppContext, _queue: &Queue) -> Result<()> {
@@ -103,6 +122,11 @@ impl Hooks for App {
         tasks.register(tasks::db_maintenance::DbBackup);
         tasks.register(tasks::db_maintenance::DbCheckpoint);
         tasks.register(tasks::db_maintenance::DbVacuum);
+        tasks.register(tasks::db_maintenance::DbConsole);
+        tasks.register(tasks::db_maintenance::DbRestore);
+        tasks.register(tasks::ops::ConfigSet);
+        tasks.register(tasks::ops::ConfigGet);
+        tasks.register(tasks::ops::Logs);
     }
 
     async fn truncate(ctx: &AppContext) -> Result<()> {

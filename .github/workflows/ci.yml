@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - run: cargo test --lib
+      - run: bash scripts/smoke.sh
+      - run: bash scripts/cli.sh
+      - run: bash scripts/ratelimit.sh
+      - name: Frappe parity sweep
+        run: |
+          mkdir -p target/e2e
+          RWEB_DB=target/e2e/rweb.db \
+          DATABASE_URL="sqlite://target/e2e/app.sqlite?mode=rwc" \
+          PORT=8455 LOG_LEVEL=warn ./target/debug/rweb-cli start > target/e2e/server.log 2>&1 &
+          for _ in $(seq 1 120); do
+            curl -sf http://localhost:8455/api/health >/dev/null && break
+            sleep 0.5
+          done
+          python3 scripts/parity.py
+          kill %1 2>/dev/null || true
+      - run: bash scripts/bench.sh
+
+  variants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build lite
+        run: |
+          cargo build --locked --no-default-features --features lite --bin rweb-cli
+          mkdir -p target/variants
+          cp target/debug/rweb-cli target/variants/rweb-lite
+      - name: Build full
+        run: |
+          cargo build --locked --bin rweb-cli
+          cp target/debug/rweb-cli target/variants/rweb-full
+      - name: Build static host
+        run: cargo build --locked -p rweb-web --profile tiny
+      - run: bash scripts/variants.sh
+      - run: bash scripts/memory.sh
+      - run: bash scripts/sizes.sh

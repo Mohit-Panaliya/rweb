@@ -90,11 +90,20 @@ export interface Version {
   data?: string | Record<string, unknown> | null
 }
 
+export interface EditionFeatures {
+  dev?: boolean
+  scripts?: boolean
+  pdf?: boolean
+  realtime?: boolean
+}
+
 export interface UserResponse {
   pid: string
   name: string
   email: string
   roles?: string[]
+  edition?: 'full' | 'lite' | 'web'
+  features?: EditionFeatures
 }
 
 export interface LoginResponse {
@@ -189,6 +198,8 @@ function redirectToLogin() {
 interface RequestOptions {
   method?: string
   body?: unknown
+  /** multipart payload; takes precedence over `body` */
+  form?: FormData
   query?: Record<string, string | number | boolean | undefined | null>
   /** suppress the automatic redirect to /login on 401 */
   noRedirect?: boolean
@@ -214,7 +225,9 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const token = getToken()
   if (token) headers['Authorization'] = `Bearer ${token}`
   let body: BodyInit | undefined
-  if (opts.body !== undefined) {
+  if (opts.form) {
+    body = opts.form
+  } else if (opts.body !== undefined) {
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(opts.body)
   }
@@ -289,6 +302,38 @@ export async function fetchMe(): Promise<UserResponse> {
   return { ...data, roles: Array.isArray(data?.roles) ? data.roles : ['Administrator', 'All'] }
 }
 
+export async function changePassword(oldPassword: string, newPassword: string): Promise<void> {
+  await request('/api/auth/change-password', {
+    method: 'POST',
+    body: { old_password: oldPassword, new_password: newPassword },
+    noRedirect: true,
+  })
+}
+
+export async function logout(): Promise<void> {
+  await request('/api/auth/logout', { method: 'POST', noRedirect: true })
+}
+
+export interface SessionInfo {
+  sid: string
+  created: string
+  last_seen: string
+  user_agent?: string | null
+}
+
+export async function listSessions(): Promise<{ data: SessionInfo[]; current: string | null }> {
+  const res = await request<{ data: SessionInfo[]; current: string | null }>('/api/auth/sessions')
+  return { data: Array.isArray(res?.data) ? res.data : [], current: res?.current ?? null }
+}
+
+export async function revokeSession(sid: string): Promise<void> {
+  await request(`/api/auth/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE' })
+}
+
+export async function fetchApiKeys(): Promise<{ api_key: string; api_secret: string }> {
+  return request<{ api_key: string; api_secret: string }>('/api/auth/api-keys')
+}
+
 /* ------------------------------------------------------------------ */
 /* DocTypes                                                            */
 /* ------------------------------------------------------------------ */
@@ -349,6 +394,45 @@ export async function listDocs(
   return []
 }
 
+export interface SavedFilter {
+  name: string
+  reference_doctype?: string
+  user?: string
+  filter_name?: string
+  filters: string
+}
+
+export async function getSavedFilters(doctype: string): Promise<SavedFilter[]> {
+  const res = await request<{ message?: SavedFilter[] }>(
+    '/api/method/frappe.desk.listview.get_saved_filters',
+    { query: { doctype } },
+  )
+  return Array.isArray(res?.message) ? res.message : []
+}
+
+export async function saveFilter(
+  doctype: string,
+  filters: unknown,
+  filterName?: string,
+): Promise<SavedFilter> {
+  const res = await request<{ message?: SavedFilter }>(
+    '/api/method/frappe.desk.listview.save_filter',
+    {
+      method: 'POST',
+      body: { doctype, filters: JSON.stringify(filters), filter_name: filterName ?? '' },
+    },
+  )
+  if (!res?.message) throw new ApiError('Filter did not return a result', 200)
+  return res.message
+}
+
+export async function deleteFilter(name: string): Promise<void> {
+  await request('/api/method/frappe.desk.listview.delete_filter', {
+    method: 'POST',
+    body: { name },
+  })
+}
+
 export async function getDoc(doctype: string, name: string): Promise<Doc> {
   const res = await request<unknown>(
     `/api/resource/${encodeURIComponent(doctype)}/${encodeURIComponent(name)}`,
@@ -401,6 +485,455 @@ export async function listVersions(doctype: string, name: string): Promise<Versi
   )
   const data = unwrap<Version[]>(res)
   return Array.isArray(data) ? data : []
+}
+
+export interface DocComment {
+  name?: string
+  owner?: string
+  creation?: string
+  comment_by?: string
+  comment_email?: string
+  comment_type?: string
+  content?: string
+}
+
+export interface DocAssignment {
+  name?: string
+  allocated_to?: string
+  description?: string
+  status?: string
+  priority?: string
+  date?: string
+  owner?: string
+  creation?: string
+}
+
+export interface DocInfo {
+  comments: DocComment[]
+  versions: Version[]
+  assignments: DocAssignment[]
+  tags: string[]
+}
+
+export async function getDocInfo(doctype: string, name: string): Promise<DocInfo> {
+  const res = await request<{ message?: DocInfo }>(
+    '/api/method/frappe.desk.form.load.get_docinfo',
+    { query: { doctype, name } },
+  )
+  const info = (res?.message ?? {}) as Partial<DocInfo>
+  return {
+    comments: Array.isArray(info.comments) ? info.comments : [],
+    versions: Array.isArray(info.versions) ? info.versions : [],
+    assignments: Array.isArray(info.assignments) ? info.assignments : [],
+    tags: Array.isArray(info.tags) ? info.tags : [],
+  }
+}
+
+export interface ReportColumn {
+  label: string
+  fieldname: string
+  fieldtype?: string
+}
+
+export interface ReportRun {
+  report_name: string
+  columns: ReportColumn[]
+  result: Doc[]
+}
+
+export async function runReport(name: string): Promise<ReportRun> {
+  const res = await request<{ message?: Partial<ReportRun> }>(
+    '/api/method/frappe.desk.query_report.run',
+    { method: 'POST', body: { report_name: name } },
+  )
+  const data = res?.message ?? {}
+  return {
+    report_name: data.report_name ?? name,
+    columns: Array.isArray(data.columns) ? data.columns : [],
+    result: Array.isArray(data.result) ? data.result : [],
+  }
+}
+
+export async function assignTo(
+  doctype: string,
+  name: string,
+  assignTo: string[],
+  description?: string,
+): Promise<string[]> {
+  const res = await request<{ message?: string[] }>(
+    '/api/method/frappe.desk.form.assign_to.add',
+    { method: 'POST', body: { doctype, name, assign_to: assignTo, description } },
+  )
+  return Array.isArray(res?.message) ? res.message : []
+}
+
+export async function removeAssignment(
+  doctype: string,
+  name: string,
+  assignTo: string[],
+): Promise<string[]> {
+  const res = await request<{ message?: string[] }>(
+    '/api/method/frappe.desk.form.assign_to.remove',
+    { method: 'POST', body: { doctype, name, assign_to: assignTo } },
+  )
+  return Array.isArray(res?.message) ? res.message : []
+}
+
+export async function addTag(doctype: string, name: string, tag: string): Promise<string[]> {
+  const res = await request<{ message?: string[] }>('/api/method/frappe.client.add_tag', {
+    method: 'POST',
+    body: { tag, dt: doctype, dn: name },
+  })
+  return Array.isArray(res?.message) ? res.message : []
+}
+
+export async function removeTag(doctype: string, name: string, tag: string): Promise<string[]> {
+  const res = await request<{ message?: string[] }>('/api/method/frappe.client.remove_tag', {
+    method: 'POST',
+    body: { tag, dt: doctype, dn: name },
+  })
+  return Array.isArray(res?.message) ? res.message : []
+}
+
+export interface GlobalSearchHit {
+  doctype: string
+  name: string
+  title?: string
+  content?: string
+  modified?: string
+}
+
+export async function globalSearch(text: string, limit = 8): Promise<GlobalSearchHit[]> {
+  const res = await request<{ message?: GlobalSearchHit[] }>(
+    '/api/method/frappe.utils.global_search.search',
+    { query: { text, limit: String(limit) } },
+  )
+  return Array.isArray(res?.message) ? res.message : []
+}
+
+export interface RealtimeEvent {
+  event: string
+  action?: string
+  doctype?: string
+  name?: string
+  modified?: string
+  data?: Doc
+}
+
+/** Streams server-sent doc_update events. Returns an unsubscribe function. */
+export function subscribeEvents(onEvent: (event: RealtimeEvent) => void): () => void {
+  const controller = new AbortController()
+  const token = getToken()
+  void (async () => {
+    try {
+      const res = await fetch(buildUrl('/api/events'), {
+        headers: {
+          Accept: 'text/event-stream',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        signal: controller.signal,
+      })
+      if (!res.ok || !res.body) return
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let boundary = buffer.indexOf('\n\n')
+        while (boundary >= 0) {
+          const chunk = buffer.slice(0, boundary)
+          buffer = buffer.slice(boundary + 2)
+          const data = chunk
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim())
+            .join('\n')
+          if (data) {
+            try {
+              onEvent(JSON.parse(data) as RealtimeEvent)
+            } catch {
+              /* ignore malformed frames */
+            }
+          }
+          boundary = buffer.indexOf('\n\n')
+        }
+      }
+    } catch {
+      /* aborted or the server went away */
+    }
+  })()
+  return () => controller.abort()
+}
+
+export async function addComment(doctype: string, name: string, content: string): Promise<Doc> {
+  return createDoc('Comment', {
+    reference_doctype: doctype,
+    reference_name: name,
+    comment_type: 'Comment',
+    content,
+  })
+}
+
+/* ------------------------------------------------------------------ */
+/* Files                                                               */
+/* ------------------------------------------------------------------ */
+
+export interface UploadedFile {
+  name: string
+  file_name: string
+  file_url: string
+  file_size?: number
+  is_private?: Flag
+  file_type?: string
+  attached_to_doctype?: string
+  attached_to_name?: string
+}
+
+export async function uploadFile(
+  file: File,
+  opts: { doctype?: string; docname?: string; isPrivate?: boolean } = {},
+): Promise<UploadedFile> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  if (opts.doctype) form.append('doctype', opts.doctype)
+  if (opts.docname) form.append('docname', opts.docname)
+  if (opts.isPrivate) form.append('is_private', '1')
+  const res = await request<{ message: UploadedFile }>('/api/method/upload_file', {
+    method: 'POST',
+    form,
+  })
+  const data = unwrap<{ message: UploadedFile }>(res)
+  if (!data?.message?.file_url) {
+    throw new ApiError('Upload did not return a file_url', 200)
+  }
+  return data.message
+}
+
+export async function deleteFile(name: string): Promise<void> {
+  await request('/api/method/frappe.delete_file', {
+    method: 'POST',
+    body: { file_name: name },
+  })
+}
+
+/* ------------------------------------------------------------------ */
+/* CSV export / import                                                 */
+/* ------------------------------------------------------------------ */
+
+export interface ExportResult {
+  file_url: string
+  file_name: string
+  rows: number
+}
+
+export interface ImportResult {
+  doctype: string
+  success: number
+  failed: number
+  errors: { row: number; error: string }[]
+  ignored_columns: string[]
+}
+
+async function downloadAuthed(url: string): Promise<Blob> {
+  const headers: Record<string, string> = {}
+  const token = getToken()
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  let res: Response
+  try {
+    res = await fetch(new URL(url, window.location.origin).toString(), { headers })
+  } catch (e) {
+    throw new ApiError(e instanceof Error ? `Network error: ${e.message}` : 'Network error', 0)
+  }
+  if (res.status === 401) {
+    redirectToLogin()
+    throw new ApiError('Unauthorized', 401)
+  }
+  if (!res.ok) {
+    const text = await res.text()
+    throw new ApiError(extractError(text, res.status), res.status)
+  }
+  return res.blob()
+}
+
+export async function exportCsv(
+  doctype: string,
+  opts: { fields?: string[]; filters?: unknown; order_by?: string } = {},
+): Promise<{ blob: Blob; fileName: string; rows: number }> {
+  const res = await request<{ message?: ExportResult }>(
+    '/api/method/frappe.desk.reportview.export_query',
+    {
+      method: 'POST',
+      body: {
+        doctype,
+        fields: JSON.stringify(opts.fields ?? ['name', 'modified']),
+        filters: JSON.stringify(opts.filters ?? []),
+        order_by: opts.order_by ?? 'modified desc',
+        limit_page_length: 10000,
+      },
+    },
+  )
+  const info = res?.message
+  if (!info?.file_url) throw new ApiError('Export did not return a file', 200)
+  const blob = await downloadAuthed(info.file_url)
+  return { blob, fileName: info.file_name || `${doctype}.csv`, rows: info.rows ?? 0 }
+}
+
+export async function importCsv(doctype: string, content: string): Promise<ImportResult> {
+  const res = await request<{ message?: ImportResult }>(
+    '/api/method/frappe.core.doctype.data_import.data_import.import_file',
+    { method: 'POST', body: { doctype, content } },
+  )
+  const data = res?.message
+  if (!data) throw new ApiError('Import did not return a summary', 200)
+  return data
+}
+
+/* ------------------------------------------------------------------ */
+/* Workflow + bulk edit                                                */
+/* ------------------------------------------------------------------ */
+
+export interface WorkflowTransition {
+  action: string
+  state: string
+  next_state: string
+  doc_status: number
+  allowed: string
+}
+
+export interface WorkflowInfo {
+  state: string
+  state_field: string
+  actions: WorkflowTransition[]
+}
+
+export async function getWorkflowTransitions(
+  doctype: string,
+  name?: string,
+): Promise<WorkflowInfo | null> {
+  const res = await request<{ message?: WorkflowInfo | [] }>(
+    '/api/method/frappe.model.workflow.get_transitions',
+    { query: { doctype, docname: name } },
+  )
+  const msg = res?.message
+  if (!msg || Array.isArray(msg)) return null
+  return msg as WorkflowInfo
+}
+
+export async function applyWorkflow(doctype: string, name: string, action: string): Promise<Doc> {
+  const res = await request<{ message?: Doc }>(
+    '/api/method/frappe.model.workflow.apply_workflow',
+    { method: 'POST', body: { doctype, docname: name, action } },
+  )
+  if (!res?.message) throw new ApiError('Workflow did not return the document', 200)
+  return res.message
+}
+
+export interface BulkUpdateResult {
+  updated: number
+  failed: number
+  errors: { name: string; error: string }[]
+}
+
+export async function bulkUpdate(
+  doctype: string,
+  docnames: string[],
+  fieldname: string,
+  value: unknown,
+): Promise<BulkUpdateResult> {
+  const res = await request<{ message?: BulkUpdateResult }>(
+    '/api/method/frappe.client.bulk_update',
+    { method: 'POST', body: { doctype, docnames, fieldname, value } },
+  )
+  if (!res?.message) throw new ApiError('Bulk edit did not return a summary', 200)
+  return res.message
+}
+
+export interface ScheduledJobRun {
+  scheduled_job_type: string
+  status: string
+  details: string
+  last_execution: string
+  next_execution: string
+}
+
+export async function runScheduledJob(name: string): Promise<ScheduledJobRun> {
+  const res = await request<{ message?: ScheduledJobRun }>(
+    '/api/method/rweb.scheduler.run_job',
+    { method: 'POST', body: { scheduled_job_type: name } },
+  )
+  if (!res?.message) throw new ApiError('Scheduled job did not return a result', 200)
+  return res.message
+}
+
+export interface QueueJobRun {
+  job: string
+  method: string
+  status: string
+  retry_count: number
+  next_run: string
+  result: unknown
+  error: string | null
+}
+
+export async function runQueueJob(name: string): Promise<QueueJobRun> {
+  const res = await request<{ message?: QueueJobRun }>(
+    '/api/method/rweb.queue.run_job',
+    { method: 'POST', body: { job: name } },
+  )
+  if (!res?.message) throw new ApiError('Queue job did not return a result', 200)
+  return res.message
+}
+
+export interface EmailSendResult {
+  name: string
+  status: string
+  retry_count: number
+  error: string
+  sent_at: string
+}
+
+export async function sendEmail(name: string): Promise<EmailSendResult> {
+  const res = await request<{ message?: EmailSendResult }>(
+    '/api/method/rweb.email.send',
+    { method: 'POST', body: { name } },
+  )
+  if (!res?.message) throw new ApiError('Email did not return a result', 200)
+  return res.message
+}
+
+/* ------------------------------------------------------------------ */
+/* Print / PDF                                                         */
+/* ------------------------------------------------------------------ */
+
+export async function downloadPdf(
+  doctype: string,
+  name: string,
+  printFormat?: string,
+): Promise<Blob> {
+  const headers: Record<string, string> = {}
+  const token = getToken()
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  let path = `/api/method/frappe.utils.print_format.download_pdf?doctype=${encodeURIComponent(
+    doctype,
+  )}&name=${encodeURIComponent(name)}`
+  if (printFormat) path += `&print_format=${encodeURIComponent(printFormat)}`
+  let res: Response
+  try {
+    res = await fetch(buildUrl(path), { headers })
+  } catch (e) {
+    throw new ApiError(e instanceof Error ? `Network error: ${e.message}` : 'Network error', 0)
+  }
+  if (res.status === 401) {
+    redirectToLogin()
+    throw new ApiError('Unauthorized', 401)
+  }
+  if (!res.ok) {
+    const text = await res.text()
+    throw new ApiError(extractError(text, res.status), res.status)
+  }
+  return res.blob()
 }
 
 /* ------------------------------------------------------------------ */

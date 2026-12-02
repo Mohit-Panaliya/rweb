@@ -1,10 +1,19 @@
 import { reactive } from 'vue'
 
+export interface EditionFeatures {
+  dev?: boolean
+  scripts?: boolean
+  pdf?: boolean
+  realtime?: boolean
+}
+
 export interface CurrentUser {
   pid: string
   name: string
   email: string
   roles: string[]
+  edition?: 'full' | 'lite' | 'web'
+  features?: EditionFeatures
 }
 
 const TOKEN_KEY = 'rweb_token'

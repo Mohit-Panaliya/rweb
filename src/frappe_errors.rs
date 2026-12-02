@@ -1,21 +1,18 @@
 use axum::{
     body::{to_bytes, Body},
-    extract::Request,
+    extract::{Request, State},
     http::{header, StatusCode},
     middleware::Next,
     response::Response,
 };
-use loco_rs::{
-    app::AppContext,
-    controller::middleware::MiddlewareLayer,
-    Result,
-};
+use loco_rs::{app::AppContext, controller::middleware::MiddlewareLayer, Result};
 use serde_json::{json, Value};
+use std::time::Duration;
 
 /// Rewrites 4xx/5xx bodies so Frappe clients find the keys they read:
 /// `exc_type`, `exception`, `_server_messages`, `http_status_code`.
 /// Original loco keys (`error`, `description`, `errors`) are preserved.
-pub struct FrappeErrors;
+pub struct FrappeErrors(pub AppContext);
 
 impl MiddlewareLayer for FrappeErrors {
     fn name(&self) -> &'static str {
@@ -27,7 +24,7 @@ impl MiddlewareLayer for FrappeErrors {
     }
 
     fn apply(&self, app: axum::Router<AppContext>) -> Result<axum::Router<AppContext>> {
-        Ok(app.layer(axum::middleware::from_fn(enrich)))
+        Ok(app.layer(axum::middleware::from_fn_with_state(self.0.clone(), enrich)))
     }
 }
 
@@ -49,7 +46,14 @@ fn first_message(value: &Value) -> Option<String> {
     match value {
         Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_string()),
         Value::Object(map) => {
-            for key in ["message", "exc_type", "description", "title", "reason", "msg"] {
+            for key in [
+                "message",
+                "exc_type",
+                "description",
+                "title",
+                "reason",
+                "msg",
+            ] {
                 if let Some(Value::String(text)) = map.get(key) {
                     if !text.trim().is_empty() {
                         return Some(text.trim().to_string());
@@ -83,7 +87,15 @@ fn envelope(status: StatusCode, message: &str) -> Value {
     })
 }
 
-async fn enrich(request: Request, next: Next) -> Response {
+async fn enrich(State(ctx): State<AppContext>, request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    let ip = request
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').next().unwrap_or(v).trim().to_string())
+        .unwrap_or_default();
     let response = next.run(request).await;
     let status = response.status();
     if !(status.is_client_error() || status.is_server_error()) {
@@ -116,6 +128,16 @@ async fn enrich(request: Request, next: Next) -> Response {
     };
 
     let message = first_message(&payload).unwrap_or_else(|| status.to_string());
+    if status.is_server_error() {
+        let label = format!("{method} {path}");
+        let error = message.clone();
+        let user = ip.clone();
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::audit::record_error(&ctx, &label, &error, &user),
+        )
+        .await;
+    }
     let extra = envelope(status, &message);
 
     let merged = match payload {
@@ -128,9 +150,10 @@ async fn enrich(request: Request, next: Next) -> Response {
         _ => extra,
     };
 
-    parts
-        .headers
-        .insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/json"));
+    parts.headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json"),
+    );
     parts.headers.remove(header::CONTENT_ENCODING);
     parts.headers.remove(header::CONTENT_LENGTH);
     let body = serde_json::to_vec(&merged).unwrap_or_else(|_| b"{}".to_vec());

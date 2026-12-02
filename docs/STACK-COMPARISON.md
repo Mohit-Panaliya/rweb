@@ -48,7 +48,7 @@ rweb replaces that list one-for-one:
 | Redis queue | `tabQueue Job` rows in the same DB | plan #34 |
 | MariaDB | Turso file (+ `-wal`/`-log` sidecars) | ✅ |
 | nginx-ish static | embedded asset server / `rweb-web` variant | ✅ |
-| bench CLI | Loco tasks + process supervisor | 🟡 (#41) |
+| bench CLI | Loco tasks + process supervisor (`db:console`, `db:backup`/`db:restore`, `config:get`/`config:set`, `logs`) | ✅ (#41) |
 
 Memory-wise the trade is simple: **one 30–45 MB process instead of 400 MB+ of
 runtime plus a database server.** On a 512 MB VPS that is one barely-running
@@ -62,8 +62,9 @@ hosts a marketing site on the smallest instance you can rent.
   changes never trigger a build — they are data.
 * **Binary size.** ~49 MB unstripped release (the Desk bundle is ~4 MB of it).
   Stripping/LTO is a separate goal (#27); the web variant is 0.27 MB.
-* **Rust DX lens.** No Python `bench console` REPL by default; SQL console and
-  HTTP APIs instead (#41). Embedded QuickJS (#28/#42) brings back script hooks.
+* **Rust DX lens.** No Python `bench console` REPL; `db:console` runs SQL from
+  an argument or stdin, and HTTP APIs cover the rest (#41). Embedded QuickJS
+  (#28/#42) brings back script hooks.
 * **No write concurrency from external processes** (one binary owns the file).
   In return, single-writer semantics remove a class of race conditions.
 

@@ -32,8 +32,10 @@ async fn transaction_commits() {
 
     db.transaction(|tx| {
         Box::pin(async move {
-            tx.execute_unprepared("INSERT INTO t (v) VALUES ('a')").await?;
-            tx.execute_unprepared("INSERT INTO t (v) VALUES ('b')").await?;
+            tx.execute_unprepared("INSERT INTO t (v) VALUES ('a')")
+                .await?;
+            tx.execute_unprepared("INSERT INTO t (v) VALUES ('b')")
+                .await?;
             Ok::<_, DbErr>(())
         })
     })
@@ -173,15 +175,10 @@ async fn schema_cache_invalidates_after_alter_table() {
     db.execute_unprepared("ALTER TABLE t ADD COLUMN b INTEGER")
         .await
         .unwrap();
-    db.execute_unprepared("UPDATE t SET b = 7")
-        .await
-        .unwrap();
+    db.execute_unprepared("UPDATE t SET b = 7").await.unwrap();
 
     let row = db
-        .query_one_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "SELECT b FROM t",
-        ))
+        .query_one_raw(Statement::from_string(DbBackend::Sqlite, "SELECT b FROM t"))
         .await
         .unwrap()
         .unwrap();

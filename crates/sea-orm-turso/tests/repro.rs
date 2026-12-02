@@ -1,5 +1,5 @@
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, Value};
 use sea_orm_turso::TursoConnection;
-use sea_orm::{ConnectionTrait, Statement, DatabaseBackend, Value};
 
 #[tokio::test]
 async fn repro_insert_returning() {
@@ -22,5 +22,10 @@ async fn repro_insert_returning() {
     assert!(!rows.is_empty(), "RETURNING gave zero rows");
     let name: Option<String> = rows[0].try_get("", "name").ok();
     println!("name = {:?}", name);
-    assert_eq!(name.as_deref(), Some("test"), "name came back as {:?}", name);
+    assert_eq!(
+        name.as_deref(),
+        Some("test"),
+        "name came back as {:?}",
+        name
+    );
 }

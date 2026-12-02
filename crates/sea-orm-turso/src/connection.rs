@@ -46,10 +46,7 @@ impl ColumnType {
             || upper.contains("DEC")
         {
             ColumnType::Real
-        } else if upper.contains("CHAR")
-            || upper.contains("CLOB")
-            || upper.contains("TEXT")
-        {
+        } else if upper.contains("CHAR") || upper.contains("CLOB") || upper.contains("TEXT") {
             ColumnType::Text
         } else if upper.contains("BLOB") {
             ColumnType::Blob
@@ -327,8 +324,8 @@ impl TursoConnection {
 
         let mut out = Vec::new();
         while let Some(row) = rows.next().await.map_err(db_err)? {
-            let proxy = row_to_proxy_row(&row, &column_names, &tables, &schema)
-                .map_err(|e| DbErr::Custom(e))?;
+            let proxy =
+                row_to_proxy_row(&row, &column_names, &tables, &schema).map_err(DbErr::Custom)?;
             out.push(QueryResult::from(proxy));
         }
         drop(rows);
@@ -339,7 +336,12 @@ impl TursoConnection {
         Ok(out)
     }
 
-    async fn execute_stmt(&self, sql: &str, params: Vec<Value>, flush: bool) -> Result<ExecResult, DbErr> {
+    async fn execute_stmt(
+        &self,
+        sql: &str,
+        params: Vec<Value>,
+        flush: bool,
+    ) -> Result<ExecResult, DbErr> {
         self.invalidate_schema_if_ddl(sql);
 
         let pooled = self.pool.acquire().await.map_err(DbErr::from)?;
@@ -412,8 +414,14 @@ impl TursoTransaction {
         Ok((last_id, affected))
     }
 
-    async fn begin_savepoint(owner: &TursoConnection, conn: Arc<PooledConn>) -> Result<Self, DbErr> {
-        let name = format!("rweb_sp_{}", SAVEPOINT_COUNTER.fetch_add(1, Ordering::Relaxed));
+    async fn begin_savepoint(
+        owner: &TursoConnection,
+        conn: Arc<PooledConn>,
+    ) -> Result<Self, DbErr> {
+        let name = format!(
+            "rweb_sp_{}",
+            SAVEPOINT_COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
         {
             let guard = conn.lock().await;
             guard
@@ -449,7 +457,9 @@ impl Drop for TursoTransaction {
                             let _ = guard
                                 .execute(&format!("ROLLBACK TO SAVEPOINT \"{sp}\""), ())
                                 .await;
-                            let _ = guard.execute(&format!("RELEASE SAVEPOINT \"{sp}\""), ()).await;
+                            let _ = guard
+                                .execute(&format!("RELEASE SAVEPOINT \"{sp}\""), ())
+                                .await;
                         }
                         None => {
                             let _ = guard.execute("ROLLBACK", ()).await;
@@ -503,7 +513,7 @@ impl ConnectionTrait for TursoTransaction {
         let conn = pooled.lock().await;
         for table in &tables {
             self.owner
-                .ensure_schema_on(&*conn, table)
+                .ensure_schema_on(&conn, table)
                 .await
                 .map_err(DbErr::from)?;
         }
@@ -524,8 +534,8 @@ impl ConnectionTrait for TursoTransaction {
 
         let mut out = Vec::new();
         while let Some(row) = rows.next().await.map_err(db_err)? {
-            let proxy = row_to_proxy_row(&row, &column_names, &tables, &schema)
-                .map_err(DbErr::Custom)?;
+            let proxy =
+                row_to_proxy_row(&row, &column_names, &tables, &schema).map_err(DbErr::Custom)?;
             out.push(QueryResult::from(proxy));
         }
         Ok(out)
@@ -548,7 +558,11 @@ impl TransactionSession for TursoTransaction {
                 .map(|_| ())
                 .map_err(db_err),
             None => {
-                let result = guard.execute("COMMIT", ()).await.map(|_| ()).map_err(db_err);
+                let result = guard
+                    .execute("COMMIT", ())
+                    .await
+                    .map(|_| ())
+                    .map_err(db_err);
                 if result.is_ok() {
                     let _ = guard.cacheflush();
                 }
@@ -562,7 +576,9 @@ impl TransactionSession for TursoTransaction {
                 let _ = guard
                     .execute(&format!("ROLLBACK TO SAVEPOINT \"{sp}\""), ())
                     .await;
-                let _ = guard.execute(&format!("RELEASE SAVEPOINT \"{sp}\""), ()).await;
+                let _ = guard
+                    .execute(&format!("RELEASE SAVEPOINT \"{sp}\""), ())
+                    .await;
             } else {
                 let _ = guard.execute("ROLLBACK", ()).await;
             }
@@ -660,9 +676,9 @@ impl TransactionTrait for TursoConnection {
     where
         F: for<'c> FnOnce(
                 &'c Self::Transaction,
-            )
-                -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, E>> + Send + 'c>>
-            + Send,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<T, E>> + Send + 'c>,
+            > + Send,
         T: Send,
         E: std::fmt::Display + std::fmt::Debug + Send,
     {
@@ -688,9 +704,9 @@ impl TransactionTrait for TursoConnection {
     where
         F: for<'c> FnOnce(
                 &'c Self::Transaction,
-            )
-                -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, E>> + Send + 'c>>
-            + Send,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<T, E>> + Send + 'c>,
+            > + Send,
         T: Send,
         E: std::fmt::Display + std::fmt::Debug + Send,
     {
@@ -730,9 +746,9 @@ impl TransactionTrait for TursoTransaction {
     where
         F: for<'c> FnOnce(
                 &'c Self::Transaction,
-            )
-                -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, E>> + Send + 'c>>
-            + Send,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<T, E>> + Send + 'c>,
+            > + Send,
         T: Send,
         E: std::fmt::Display + std::fmt::Debug + Send,
     {
@@ -758,9 +774,9 @@ impl TransactionTrait for TursoTransaction {
     where
         F: for<'c> FnOnce(
                 &'c Self::Transaction,
-            )
-                -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, E>> + Send + 'c>>
-            + Send,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<T, E>> + Send + 'c>,
+            > + Send,
         T: Send,
         E: std::fmt::Display + std::fmt::Debug + Send,
     {
@@ -815,7 +831,11 @@ async fn load_table_columns(
         .map_err(|e| TursoError::Query(format!("schema for {table}: {e}")))?;
 
     let mut columns = HashMap::new();
-    while let Some(row) = rows.next().await.map_err(|e| TursoError::Query(e.to_string()))? {
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|e| TursoError::Query(e.to_string()))?
+    {
         let name = row.get_value(1).ok();
         let decl = row.get_value(2).ok();
         if let (Some(Value::Text(name)), Some(Value::Text(decl))) = (name, decl) {
@@ -891,8 +911,10 @@ fn read_identifier(sql: &str, mut i: usize) -> (String, usize) {
         match b {
             b'"' | b'`' | b'\'' => {
                 let close = skip_quoted(bytes, i, b);
-                name = sql[i + 1..close.saturating_sub(1)]
-                    .replace(&format!("{}{}", b as char, b as char), &(b as char).to_string());
+                name = sql[i + 1..close.saturating_sub(1)].replace(
+                    &format!("{}{}", b as char, b as char),
+                    &(b as char).to_string(),
+                );
                 i = close;
             }
             b'[' => {

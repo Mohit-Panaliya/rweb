@@ -5,12 +5,24 @@ and the gap references in [FRAPPE-COMPAT.md](FRAPPE-COMPAT.md).
 
 Status: ✅ done · 🔄 in progress · ⬜ not started
 
+Goal: the **entire Frappe feature surface we can reproduce**, implemented in
+Rust on Loco, with protocol-level compatibility (REST, `/api/method`, DocType
+JSON, `tab<DocType>` tables) so existing clients, scripts and mental models
+keep working. Python/Redis/MariaDB stay out of the runtime; their
+*capabilities* are reimplemented natively instead.
+
 ## Verification harness
 
 | Tool | Covers |
 | --- | --- |
 | `scripts/smoke.sh` | boots a throwaway DB, exercises auth, `/api/method` matrix, concurrency |
-| `scripts/parity.py` | 64-check Frappe parity sweep against a running server (health, auth, DocType engine, full document lifecycle, methods, permissions, Desk) |
+| `scripts/parity.py` | 296-check Frappe parity sweep against a running server (health, auth, DocType engine, full document lifecycle, methods, permissions, users, shares, files, scripts, cache, comments/timeline/assignments/tags, CSV export/import, workflow & bulk edit, scheduler & queue, email queue & notifications, query reports, print formats, saved filters, global search, realtime SSE, activity/access/error logs, Desk) |
+| `scripts/cli.sh` | exercises `db:console` (arg and stdin), `db:backup`/`db:restore` (overwrite guard, `force:1`), `db:checkpoint`, `config:set`/`config:get`, `logs` |
+| `scripts/ratelimit.sh` | boots with `RWEB_RATE_LIMIT`, asserts 429 envelope + `Retry-After` and the health exemption |
+| `scripts/variants.sh` | boots lite, full and the `rweb-web` host; asserts the Desk UI loads in each, the Dev surface is on only in full, and the audit log DocTypes record logins/creates in both |
+| `scripts/memory.sh` | boots a throwaway instance, enforces idle/warm RSS budgets (96/160 MB debug; knobs `RWEB_DB_POOL`, `RWEB_CACHE_ENTRIES`) |
+| `scripts/sizes.sh` | enforces the embedded Desk bundle (≤ 2048 KB), static-host binary (≤ 1024 KB) and release binary (≤ 60 MB) budgets |
+| `scripts/bench.sh` | boots a throwaway instance and reports boot time, DocType schema create, insert throughput (sequential + parallel) and list p50/p95 baselines to `target/bench/results.json` |
 
 Run parity against a fresh instance:
 
@@ -26,38 +38,60 @@ Closed by the parity harness: duplicate autoname → `409 DuplicateEntryError`,
 `{#####}` / `.YYYY.` naming tokens, `frappe.client.set_value(values=…)`,
 `frappe.client.rename_doc` returning the new name.
 
+## Desk UI — vendored Frappe Desk (drop-in frontend)
+
+| # | Goal | Scope |
+| --- | --- | --- |
+| 52 | ✅ frappe-ui Desk (superseded) | app shell on `frappe-ui` 1.2 + Espresso tokens; kept at `/admin` only until the vendored Desk passes UI verification |
+| 53 | ✅ Vendor Frappe frontend source | `desk/` tracks frappe/frappe at pinned commit `ac52f93` (v16 shell / module_sidebars / dock); LICENSE + app source committed, `node_modules` ignored |
+| 54 | ✅ Build with Frappe's own esbuild | bundles emitted to `desk/sites/assets/frappe/dist` (`desk`, `list`, `form`, `controls`, `libs`, …), `assets.json` drives `frappe.boot.assets`; sourcemaps excluded from git |
+| 55 | 🟡 Serve desk.html + boot + assets | `/desk` + `/app` render `frappe/www/desk.html` via minijinja with a v16 boot payload — `workspaces.pages` (Home shell from readable DocTypes), `module_sidebars`, `canonical_shell`, `entity_module`, `module_app`, `home_shell`, `docs` meta bundle; `/assets/*` serves the built tree; login sets `sid`/`csrf_token`/`user_id` cookies so session-expiry check passes. Remaining: land on `/desk` instead of `/admin` in docs/scripts |
+| 56 | ✅ Methods + REST v2 the Desk calls | `/api/method`: `getdoctype`, `getdoc`, `get_docinfo`, `get_desktop_page`, `search_link`, `get_boot_translations`, `get_session_default_values`, `get_current_user_permissions`, `get_recent_tasks`, `savedocs`/`submit`/`cancel` (full hooks + user sync). `/api/v2`: `document/<dt>` (GET/QUERY/POST), `document/<dt>/<name>` (GET/PATCH/PUT/DELETE, plus trailing-slash variants via `Hooks::after_routes` because `db.js` appends `/`), `doctype/<dt>/count`, `doctype/<dt>/meta`, mirrored under `/admin/api/v2` |
+| 57 | 🟡 Browser E2E + remove old SPA | Open `/desk`, confirm Home workspace shortcuts, open a list, open + save a form; fix any further stubs Desk calls. Then delete `web/`, repoint `/admin` (and variants/CI/scripts/`admin.rs`/xtask) to the vendored Desk, and rerun the full harness (parity 296, smoke, cli, ratelimit, variants, memory, sizes, bench) |
+
 ## Phase 2 — Accounts & sessions (Frappe framework basics)
 
 | # | Goal | Scope |
 | --- | --- | --- |
-| 18 | ⬜ Password change endpoint + Desk page | `frappe.core.doctype.user.user.change_password` parity, policy checks |
-| 31 | ⬜ Sessions & CSRF parity | `sid` cookie sessions, CSRF tokens, API key/secret (`token k:s`), session list/revoke |
-| 32 | ⬜ User & permission model | `tabUser` mirror, user permissions (row-level), doc shares, role profiles, permlevel field filtering, Desk users page |
+| 18 | ✅ Password change endpoint + Desk page | `frappe.core.doctype.user.user.change_password` parity, policy checks, Settings page |
+| 31 | ✅ Sessions & CSRF parity | `sid` cookie sessions, CSRF tokens, API key/secret (`token k:s`), session list/revoke |
+| 32 | ✅ User & permission model | `tabUser` mirror, user permissions (row-level), doc shares, role profiles, permlevel field filtering; Desk users page still open |
 
 ## Phase 3 — Runtime services a DocType expects
 
 | # | Goal | Scope |
 | --- | --- | --- |
-| 33 | ⬜ Cache subsystem | `frappe.cache.*`, bootinfo payload, invalidation, hit/miss stats |
-| 34 | ⬜ Background jobs & scheduler | persistent queue, cron / Scheduled Job Type, job logs, retries |
-| 35 | ⬜ Email parity | Email Queue doctype, templates, notifications (share/mention/assignment) |
-| 36 | ⬜ Files & attachments | upload, private/public serving, File DocType, desk attach control |
-| 40 | ⬜ Realtime via SSE | live doc updates + notifications replacing socket.io |
-| 37 | ⬜ Comments, tags, assignments, shares & timeline | feed API + Desk timeline tab |
-| 39 | ⬜ Global search | search endpoint + Desk palette, saved filters |
-| 43 | ⬜ Workflow states/actions, duplicate, bulk edit | workflow engine, list bulk edit, doc duplicate |
-| 38 | ⬜ Reports, print formats, CSV | query report doctype, print/PDF path, import/export |
-| 28 | ⬜ Embedded QuickJS | JS runtime for server methods + client scripts |
-| 42 | ⬜ QuickJS hooks | `doc_events`, `*_validate`/`on_submit` hooks, whitelisted server methods |
+| 33 | ✅ Cache subsystem | per-user namespaced TTL cache (`frappe.cache.get_value/set_value/delete_value/clear/stats/invalidate`), doctype/docname tags, automatic flush on every write, hit/miss/eviction stats |
+| 34 | ✅ Background jobs & scheduler | `Scheduled Job Type` with 5-field cron (`*`, ranges, lists, steps, day OR semantics), background tick, `Scheduled Job Log`; persistent `RQ Job` queue with JSON args, exponential-backoff retries and last-error retention; `rweb.scheduler.run_job` / `rweb.queue.enqueue` / `rweb.queue.run_job`, Desk Run Now buttons |
+| 35 | ✅ Email parity | `Email Queue` doctype with retries, `rweb.email.enqueue` / `send`, `frappe.email.queue.flush`, file outbox (`RWEB_MAIL_DIR`), Desk Send Now, assignment and @mention notification emails (templates pending) |
+| 36 | ✅ Files & attachments | `File` DocType, multipart `upload_file`, `/files` + `/private/files` with owner/linked-doc auth, `frappe.delete_file` with blob purge, Desk attach upload |
+| 40 | ✅ Realtime via SSE | `/api/events` + `/admin/api/events` broadcast stream (`doc_update` on create/update/delete/submit/cancel/amend/rename), per-user read filtering, Desk auto-refresh of open forms |
+| 37 | ✅ Comments, tags, assignments & timeline | `Comment` DocType with forced author + read-access check, `frappe.desk.form.load.get_docinfo` timeline (comments + versions + assignments + tags), `frappe.desk.form.assign_to.add/remove` (ToDo + Assignment comment), `frappe.client.add_tag/remove_tag` (Tag Link), Desk Activity tab with composer, tags and assignee chips |
+| 39 | ✅ Global search + saved filters | `frappe.utils.global_search.search` across readable DocTypes (name, title field, `in_global_search` fields), permission-filtered, Desk palette with record hits; `List Filter` doctype (owner-scoped) with `frappe.desk.listview.get_saved_filters/save_filter/delete_filter`, Desk filter builder (field/value chips, Save/apply/delete) |
+| 43 | ✅ Workflow states/actions, duplicate, bulk edit | `Workflow`/`Workflow State`/`Workflow Action Master` (+ Document State/Transition child tables), `frappe.model.workflow.get_transitions` and `apply_workflow` (role-gated transitions, auto submit/cancel on doc_status change), `frappe.client.bulk_update` with per-row errors, Desk workflow action buttons + state badge, Duplicate button, list bulk-edit toolbar |
+| 38 | ✅ Reports, print formats, CSV | `frappe.desk.reportview.export_query` (permission-filtered CSV → private File, Desk Export button), `data_import.import_file` (RFC 4180 CSV → create with hooks, per-row error report, Desk Import button), query reports (`Report` doctype, SELECT-only guard, `frappe.desk.query_report.run`, Desk Reports page), `Print Format` doctype (Typst templates with `doctype`/`name`/`fields`/`field_*` bindings), `download_pdf` honours `print_format`/`format`, Desk per-record format selector |
+| 28 | 🟡 Embedded QuickJS | sandboxed runtime (memory/stack/time limits), script registry with hot reload on save; `frappe.db.*` / `frappe.model.*` shims still to come |
+| 42 | ✅ QuickJS hooks | `Server Script` DocType (DocType Event / API), before_insert/before_save/before_submit/before_cancel/on_trash veto hooks, after-insert/on_update/on_submit/on_cancel hooks, `/api/method/script.<name>` methods, `frappe.scripts.reload` |
+
+## Phase 3b — Rust-native differentiators (agreed priorities)
+
+Beyond parity: capabilities the Python/Redis/wkhtmltopdf stack cannot match.
+Ordered by cost — Typst first, QuickJS next (milestone above), zero-downtime
+schema changes last.
+
+| # | Goal | Scope |
+| --- | --- | --- |
+| 45 | ✅ Typst print/PDF engine | in-process Typst compile (`frappe.utils.print_format.download_pdf` + `frappe.typst.download_pdf`), embedded fonts, escaped data injection, Desk PDF button; user formats via #38 |
+| 46 | ✅ Zero-downtime DocType migration | online type-drift detection, batched background backfill with progress + crash resume, `frappe.schema.migration_status`; physical table never rebuilt |
 
 ## Phase 4 — Operations & performance
 
 | # | Goal | Scope |
 | --- | --- | --- |
-| 41 | ⬜ Bench-parity CLI | `restore`, `console`, `set-config`, `logs`, error/activity/access logs, rate limiting |
-| 26 | ⬜ Bench harness | boot time, schema create, insert throughput, list latency baselines |
-| 44 | ⬜ Trim idle RSS | pool/cache/stack tuning, memory budgets in CI |
-| 27 | ⬜ Size budgets | web variant < 1 MB, lite/full binary targets |
+| 41 | ✅ Bench-parity CLI | `db:console` (SQL arg or stdin, tabular output), `db:restore` (main file + MVCC sidecars, `force:1` guard), `config:get`/`config:set` (dotted YAML keys), `logs` (tail + grep); `Activity Log`/`Access Log`/`Error Log` DocTypes written automatically by the engine (create/update/submit/cancel/rename/delete, login/logout/failures, 5xx errors, `frappe.utils.log_error`); sliding-window rate limiting via `RWEB_RATE_LIMIT`/`RWEB_RATE_LIMIT_WINDOW` with Frappe-shaped 429 + `Retry-After` |
+| 26 | ✅ Bench harness | `scripts/bench.sh`: boot→health, schema create, sequential/parallel insert throughput, list p50/p95; JSON baselines (debug build: 1.8 s boot, 34 ms schema, ~80 ins/s, 14 ms p50) |
+| 44 | ✅ Trim idle RSS | Turso pool default 4 (`RWEB_DB_POOL`), cache cap 4096 (`RWEB_CACHE_ENTRIES`), 8 MB tokio worker stacks; `scripts/memory.sh` enforces 96/160 MB idle/warm (measured 55/67 MB debug). CI wiring lands with #25 |
+| 27 | ✅ Size budgets | `scripts/sizes.sh`: Desk bundle ≤ 2048 KB (1598), static host ≤ 1024 KB (272), release ≤ 60 MB; web/binary variants built by `variants.sh` |
 
 ## Phase 5 — Crate architecture & build speed
 

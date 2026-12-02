@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { Button } from 'frappe-ui'
 import { paths } from '../router'
-import AppButton from './AppButton.vue'
-import AppIcon from './AppIcon.vue'
 import ChildTable, { type ChildRow } from './ChildTable.vue'
 import DocFieldInput from './DocFieldInput.vue'
 import PageHeader from './PageHeader.vue'
 import StatusPill from './StatusPill.vue'
-import { ApiError, cancelDoc, createDoc, deleteDoc, getDoc, listVersions, submitDoc, updateDoc, type Doc, type DocField, type DocType, type Version } from '../api'
+import { ApiError, addComment, addTag, applyWorkflow, assignTo, cancelDoc, createDoc, deleteDoc, downloadPdf, getDoc, getDocInfo, getWorkflowTransitions, listDocs, listVersions, removeAssignment, removeTag, runQueueJob, runScheduledJob, sendEmail, submitDoc, subscribeEvents, updateDoc, type Doc, type DocAssignment, type DocComment, type DocField, type DocInfo, type DocType, type RealtimeEvent, type Version, type WorkflowInfo } from '../api'
 import { planLayout, type FieldColumn } from '../layout'
 import { ensureLoaded, getCached, flag } from '../store'
 import { deepClone, docstatusLabel, evalDepends, formatDateTime, isLayoutField, isTableField, toText } from '../utils'
@@ -24,15 +23,26 @@ const router = useRouter()
 
 const loading = ref(true)
 const saving = ref(false)
-const busy = ref<'submit' | 'cancel' | 'delete' | null>(null)
+const busy = ref<'submit' | 'cancel' | 'delete' | 'workflow' | 'duplicate' | 'scheduler' | 'queue' | 'mail' | null>(null)
 const loadError = ref<string | null>(null)
 const docType = ref<DocType | null>(null)
 const doc = ref<Doc>({})
 const isExisting = ref(false)
-const tab = ref<'details' | 'versions'>('details')
+const tab = ref<'details' | 'versions' | 'comments'>('details')
 const versions = ref<Version[]>([])
 const versionsLoading = ref(false)
 const versionsLoaded = ref(false)
+const docInfo = ref<DocInfo | null>(null)
+const workflow = ref<WorkflowInfo | null>(null)
+const commentsLoading = ref(false)
+const commentsLoaded = ref(false)
+const commentText = ref('')
+const commentPosting = ref(false)
+const tagInput = ref('')
+const tagBusy = ref(false)
+const assigneeInput = ref('')
+const assignBusy = ref(false)
+const loadedSnapshot = ref('')
 const fieldErrors = reactive<Record<string, string>>({})
 const collapsedSections = reactive<Record<string, boolean>>({})
 
@@ -55,6 +65,48 @@ const displayName = computed(() => {
   if (props.name) return String(props.name)
   return `New ${props.doctype}`
 })
+
+const attachTarget = computed(() => props.name || (typeof doc.value.name === 'string' ? doc.value.name : ''))
+
+const printing = ref(false)
+const printFormats = ref<Doc[]>([])
+const selectedFormat = ref('')
+
+async function loadPrintFormats() {
+  printFormats.value = []
+  selectedFormat.value = ''
+  try {
+    printFormats.value = await listDocs('Print Format', {
+      filters: [
+        ['doc_type', '=', props.doctype],
+        ['disabled', '=', 0],
+      ],
+      limit_page_length: 100,
+    })
+  } catch {
+    printFormats.value = []
+  }
+}
+
+async function printPdf() {
+  if (!isExisting.value || !props.name) return
+  printing.value = true
+  try {
+    const blob = await downloadPdf(props.doctype, props.name, selectedFormat.value || undefined)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${props.doctype}-${props.name}.pdf`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'PDF generation failed')
+  } finally {
+    printing.value = false
+  }
+}
 
 /* ---------------- layout ---------------- */
 
@@ -192,6 +244,7 @@ async function load() {
   try {
     const dt = await ensureLoaded(props.doctype)
     docType.value = dt
+    void loadPrintFormats()
 
     if (props.isNew || !props.name) {
       isExisting.value = false
@@ -210,11 +263,110 @@ async function load() {
         if (isTableField(f) && !Array.isArray(doc.value[f.fieldname])) doc.value[f.fieldname] = []
       }
     }
+    loadedSnapshot.value = JSON.stringify(doc.value)
+    await loadWorkflow()
   } catch (e) {
     loadError.value = e instanceof ApiError ? e.message : 'Failed to load record'
     toast.error(loadError.value)
   } finally {
     loading.value = false
+  }
+}
+
+async function loadWorkflow() {
+  try {
+    workflow.value = await getWorkflowTransitions(
+      props.doctype,
+      isExisting.value ? props.name : undefined,
+    )
+  } catch {
+    workflow.value = null
+  }
+}
+
+async function doWorkflow(action: string) {
+  if (!props.name || busy.value) return
+  busy.value = 'workflow'
+  try {
+    const fresh = await applyWorkflow(props.doctype, props.name, action)
+    doc.value = { ...fresh, docstatus: Number(fresh.docstatus ?? 0) }
+    loadedSnapshot.value = JSON.stringify(doc.value)
+    versionsLoaded.value = false
+    commentsLoaded.value = false
+    toast.success(`${action}: ${props.name}`)
+    await loadWorkflow()
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Workflow action failed')
+  } finally {
+    busy.value = null
+  }
+}
+
+async function duplicate() {
+  if (busy.value) return
+  busy.value = 'duplicate'
+  try {
+    const skip = new Set([
+      'name', 'doctype', 'creation', 'modified', 'owner', 'modified_by',
+      'docstatus', 'amended_from', 'idx',
+    ])
+    const payload: Doc = {}
+    for (const [key, value] of Object.entries(doc.value)) {
+      if (!skip.has(key)) payload[key] = value
+    }
+    payload.doctype = props.doctype
+    const created = await createDoc(props.doctype, payload)
+    toast.success(`Duplicated as ${created.name}`)
+    if (created.name) router.push(paths.docForm(props.doctype, created.name))
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Duplicate failed')
+  } finally {
+    busy.value = null
+  }
+}
+
+async function runScheduler() {
+  if (busy.value || !doc.value.name) return
+  busy.value = 'scheduler'
+  try {
+    const result = await runScheduledJob(doc.value.name)
+    if (result.status === 'Success') toast.success(`Job ran: ${result.details}`)
+    else toast.error(`Job failed: ${result.details}`)
+    await load()
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Scheduled job failed')
+  } finally {
+    busy.value = null
+  }
+}
+
+async function runQueue() {
+  if (busy.value || !doc.value.name) return
+  busy.value = 'queue'
+  try {
+    const result = await runQueueJob(doc.value.name)
+    if (result.status === 'finished') toast.success('Job finished')
+    else if (result.status === 'failed') toast.error(`Job failed: ${result.error ?? 'unknown error'}`)
+    else toast.info(`Retry ${result.retry_count} scheduled at ${result.next_run}`)
+    await load()
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Queue job failed')
+  } finally {
+    busy.value = null
+  }
+}
+
+async function sendMail() {
+  if (busy.value || !doc.value.name) return
+  busy.value = 'mail'
+  try {
+    const result = await sendEmail(doc.value.name)
+    toast.success(`Email ${result.status.toLowerCase()}`)
+    await load()
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Email send failed')
+  } finally {
+    busy.value = null
   }
 }
 
@@ -232,8 +384,133 @@ async function loadVersions(force = false) {
   }
 }
 
+async function loadComments(force = false) {
+  if (!isExisting.value || !props.name) return
+  if (commentsLoaded.value && !force) return
+  commentsLoading.value = true
+  try {
+    docInfo.value = await getDocInfo(props.doctype, props.name)
+    commentsLoaded.value = true
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Failed to load activity')
+  } finally {
+    commentsLoading.value = false
+  }
+}
+
+async function postComment() {
+  const content = commentText.value.trim()
+  if (!content || !props.name || commentPosting.value) return
+  commentPosting.value = true
+  try {
+    await addComment(props.doctype, props.name, content)
+    commentText.value = ''
+    await loadComments(true)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Failed to post comment')
+  } finally {
+    commentPosting.value = false
+  }
+}
+
+const tags = computed(() => docInfo.value?.tags ?? [])
+const assignments = computed(() => docInfo.value?.assignments ?? [])
+
+async function addDocTag() {
+  const tag = tagInput.value.trim()
+  if (!tag || !props.name || tagBusy.value) return
+  tagBusy.value = true
+  try {
+    await addTag(props.doctype, props.name, tag)
+    tagInput.value = ''
+    await loadComments(true)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Failed to add tag')
+  } finally {
+    tagBusy.value = false
+  }
+}
+
+async function removeDocTag(tag: string) {
+  if (!props.name || tagBusy.value) return
+  tagBusy.value = true
+  try {
+    await removeTag(props.doctype, props.name, tag)
+    await loadComments(true)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Failed to remove tag')
+  } finally {
+    tagBusy.value = false
+  }
+}
+
+async function submitAssignment() {
+  const email = assigneeInput.value.trim()
+  if (!email || !props.name || assignBusy.value) return
+  assignBusy.value = true
+  try {
+    await assignTo(props.doctype, props.name, [email])
+    assigneeInput.value = ''
+    await loadComments(true)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Failed to assign')
+  } finally {
+    assignBusy.value = false
+  }
+}
+
+async function removeAssignee(assignment: DocAssignment) {
+  const email = assignment.allocated_to
+  if (!email || !props.name || assignBusy.value) return
+  assignBusy.value = true
+  try {
+    await removeAssignment(props.doctype, props.name, [email])
+    await loadComments(true)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Failed to remove assignment')
+  } finally {
+    assignBusy.value = false
+  }
+}
+
+interface ActivityItem {
+  key: string
+  kind: 'comment' | 'version'
+  author: string
+  creation?: string
+  body?: string
+  summary?: VersionSummary
+}
+
+const activity = computed<ActivityItem[]>(() => {
+  const info = docInfo.value
+  if (!info) return []
+  const items: ActivityItem[] = []
+  for (const c of info.comments as DocComment[]) {
+    items.push({
+      key: `c:${c.name ?? c.creation ?? items.length}`,
+      kind: 'comment',
+      author: c.comment_by || c.owner || c.comment_email || 'Unknown',
+      creation: c.creation,
+      body: c.content ?? '',
+    })
+  }
+  for (const v of info.versions) {
+    items.push({
+      key: `v:${v.name}`,
+      kind: 'version',
+      author: v.owner || 'Unknown',
+      creation: v.creation,
+      summary: versionSummary(v),
+    })
+  }
+  items.sort((a, b) => String(b.creation || '').localeCompare(String(a.creation || '')))
+  return items
+})
+
 watch(tab, (t) => {
   if (t === 'versions') loadVersions()
+  if (t === 'comments') loadComments()
 })
 
 /* ---------------- payload ---------------- */
@@ -308,7 +585,10 @@ async function refreshAfter(action: () => Promise<Doc>) {
     const d = await getDoc(props.doctype, props.name)
     doc.value = { ...d, docstatus: Number(d.docstatus ?? 0) }
   }
+  loadedSnapshot.value = JSON.stringify(doc.value)
   versionsLoaded.value = false
+  commentsLoaded.value = false
+  await loadWorkflow()
 }
 
 async function save() {
@@ -466,6 +746,39 @@ function htmlFieldSpan(span: number): string {
   return span >= 12 ? 'md:col-span-12' : spanClass(span)
 }
 
+function handleRealtime(event: RealtimeEvent) {
+  if (event.event !== 'doc_update') return
+  if (!isExisting.value || !props.name) return
+  if ((event.doctype ?? '').toLowerCase() !== props.doctype.toLowerCase()) return
+  if (event.name !== props.name) return
+  if (!['update', 'submit', 'cancel'].includes(event.action ?? '')) return
+  void softReload()
+}
+
+async function softReload() {
+  if (loading.value || saving.value || busy.value || !props.name) return
+  // Never clobber unsaved edits made in this form.
+  if (JSON.stringify(doc.value) !== loadedSnapshot.value) return
+  try {
+    const fresh = await getDoc(props.doctype, props.name)
+    doc.value = { ...fresh, docstatus: Number(fresh.docstatus ?? 0) }
+    loadedSnapshot.value = JSON.stringify(doc.value)
+  } catch {
+    /* deleted or renamed elsewhere; leave the screen as-is */
+  }
+  versionsLoaded.value = false
+  commentsLoaded.value = false
+}
+
+let unsubscribeEvents: (() => void) | null = null
+onMounted(() => {
+  unsubscribeEvents = subscribeEvents(handleRealtime)
+})
+onUnmounted(() => {
+  unsubscribeEvents?.()
+  unsubscribeEvents = null
+})
+
 onMounted(load)
 watch(
   () => [props.doctype, props.name],
@@ -473,6 +786,11 @@ watch(
     isExisting.value = false
     versionsLoaded.value = false
     versions.value = []
+    commentsLoaded.value = false
+    docInfo.value = null
+    commentText.value = ''
+    tagInput.value = ''
+    assigneeInput.value = ''
     tab.value = 'details'
     load()
   },
@@ -484,43 +802,131 @@ watch(
     <PageHeader :title="displayName" :breadcrumbs="breadcrumbs" :subtitle="titleValue && titleValue !== displayName ? titleValue : undefined">
       <template #badges>
         <StatusPill :kind="statusKind" :label="docstatusLabel(docstatus)" />
+        <StatusPill v-if="workflow?.state" kind="blue" :dot="false" :label="`Workflow: ${workflow.state}`" />
       </template>
       <template #actions>
-        <AppButton size="sm" @click="openList">
-          <template #icon><AppIcon name="list" :size="13" /></template>
-          View List
-        </AppButton>
-        <AppButton
+        <Button theme="gray" variant="subtle" size="sm" icon-left="lucide-list" label="View List" @click="openList" />
+        <select
+          v-if="isExisting && printFormats.length"
+          v-model="selectedFormat"
+          class="h-7 min-w-[150px] rounded-4 border border-outline-gray-2 bg-surface-white px-2 text-sm text-ink-gray-8 outline-none focus:border-outline-gray-4"
+          title="Print format"
+        >
+          <option value="">Default format</option>
+          <option v-for="pf in printFormats" :key="String(pf.name)" :value="String(pf.name)">
+            {{ pf.name }}
+          </option>
+        </select>
+        <Button
           v-if="isExisting"
+          theme="gray"
+          variant="subtle"
           size="sm"
-          variant="danger"
+          icon-left="lucide-file-text"
+          label="PDF"
+          :loading="printing"
+          @click="printPdf"
+        />
+        <Button
+          v-if="isExisting"
+          theme="red"
+          variant="subtle"
+          size="sm"
+          icon-left="lucide-trash-2"
+          label="Delete"
           :disabled="docstatus === 1"
           :loading="busy === 'delete'"
           :title="docstatus === 1 ? 'Cannot delete a submitted document' : 'Delete'"
           @click="doDelete"
-        >
-          <template #icon><AppIcon name="trash" :size="13" /></template>
-          Delete
-        </AppButton>
-        <AppButton v-if="submittable && isExisting && docstatus === 0" size="sm" :loading="busy === 'submit'" @click="doSubmit">
-          <template #icon><AppIcon name="send" :size="13" /></template>
-          Submit
-        </AppButton>
-        <AppButton v-if="submittable && isExisting && docstatus === 1" size="sm" :loading="busy === 'cancel'" @click="doCancel">
-          <template #icon><AppIcon name="x" :size="13" /></template>
-          Cancel Document
-        </AppButton>
-        <AppButton variant="primary" size="sm" :loading="saving" :disabled="isReadOnlyDoc" @click="save">
-          <template #icon><AppIcon name="check" :size="13" /></template>
-          Save
-        </AppButton>
+        />
+        <Button
+          v-for="wf in workflow?.actions ?? []"
+          :key="wf.action"
+          theme="gray"
+          variant="solid"
+          size="sm"
+          icon-left="lucide-send"
+          :label="wf.action"
+          :loading="busy === 'workflow'"
+          @click="doWorkflow(wf.action)"
+        />
+        <Button
+          v-if="isExisting"
+          theme="gray"
+          variant="subtle"
+          size="sm"
+          icon-left="lucide-copy"
+          label="Duplicate"
+          :loading="busy === 'duplicate'"
+          @click="duplicate"
+        />
+        <Button
+          v-if="isExisting && doctype === 'Scheduled Job Type'"
+          theme="gray"
+          variant="subtle"
+          size="sm"
+          icon-left="lucide-play"
+          label="Run Now"
+          :loading="busy === 'scheduler'"
+          @click="runScheduler"
+        />
+        <Button
+          v-if="isExisting && doctype === 'RQ Job'"
+          theme="gray"
+          variant="subtle"
+          size="sm"
+          icon-left="lucide-play"
+          label="Run Now"
+          :loading="busy === 'queue'"
+          @click="runQueue"
+        />
+        <Button
+          v-if="isExisting && doctype === 'Email Queue'"
+          theme="gray"
+          variant="subtle"
+          size="sm"
+          icon-left="lucide-send"
+          label="Send Now"
+          :loading="busy === 'mail'"
+          @click="sendMail"
+        />
+        <Button
+          v-if="submittable && isExisting && docstatus === 0"
+          theme="gray"
+          variant="solid"
+          size="sm"
+          icon-left="lucide-send"
+          label="Submit"
+          :loading="busy === 'submit'"
+          @click="doSubmit"
+        />
+        <Button
+          v-if="submittable && isExisting && docstatus === 1"
+          theme="gray"
+          variant="subtle"
+          size="sm"
+          icon-left="lucide-x"
+          label="Cancel Document"
+          :loading="busy === 'cancel'"
+          @click="doCancel"
+        />
+        <Button
+          theme="gray"
+          variant="solid"
+          size="sm"
+          icon-left="lucide-check"
+          label="Save"
+          :loading="saving"
+          :disabled="isReadOnlyDoc"
+          @click="save"
+        />
       </template>
       <template #tabs>
         <div class="flex gap-1">
           <button
             :class="[
-              '-mb-px border-b-2 px-3 py-2 text-[12.5px] font-medium transition-colors',
-              tab === 'details' ? 'border-primary text-primary' : 'border-transparent text-muted hover:border-line hover:text-ink',
+              '-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors',
+              tab === 'details' ? 'border-outline-gray-4 text-ink-gray-9' : 'border-transparent text-ink-gray-5 hover:border-outline-gray-2 hover:text-ink-gray-8',
             ]"
             @click="tab = 'details'"
           >
@@ -529,19 +935,29 @@ watch(
           <button
             v-if="isExisting"
             :class="[
-              '-mb-px border-b-2 px-3 py-2 text-[12.5px] font-medium transition-colors',
-              tab === 'versions' ? 'border-primary text-primary' : 'border-transparent text-muted hover:border-line hover:text-ink',
+              '-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors',
+              tab === 'versions' ? 'border-outline-gray-4 text-ink-gray-9' : 'border-transparent text-ink-gray-5 hover:border-outline-gray-2 hover:text-ink-gray-8',
             ]"
             @click="tab = 'versions'"
           >
             Versions
+          </button>
+          <button
+            v-if="isExisting"
+            :class="[
+              '-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors',
+              tab === 'comments' ? 'border-outline-gray-4 text-ink-gray-9' : 'border-transparent text-ink-gray-5 hover:border-outline-gray-2 hover:text-ink-gray-8',
+            ]"
+            @click="tab = 'comments'"
+          >
+            Activity
           </button>
         </div>
       </template>
     </PageHeader>
 
     <div class="mx-auto w-full max-w-[1400px] px-6 py-5">
-      <div v-if="loading" class="flex items-center gap-2 py-16 text-[13px] text-muted">
+      <div v-if="loading" class="flex items-center gap-2 py-16 text-sm text-ink-gray-5">
         <svg class="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none">
           <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity="0.25" />
           <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
@@ -550,39 +966,39 @@ watch(
       </div>
 
       <div v-else-if="loadError" class="flex flex-col items-center gap-3 py-16 text-center">
-        <div class="flex h-10 w-10 items-center justify-center rounded-full bg-danger-bg text-danger">
-          <AppIcon name="alert" :size="20" />
+        <div class="flex h-10 w-10 items-center justify-center rounded-full bg-surface-red-1 text-ink-red-7">
+          <span class="lucide-triangle-alert size-5" />
         </div>
-        <p class="text-[13px] font-medium text-ink">Could not load record</p>
-        <p class="max-w-md text-[12px] text-muted">{{ loadError }}</p>
+        <p class="text-sm font-medium text-ink-gray-8">Could not load record</p>
+        <p class="max-w-md text-sm text-ink-gray-5">{{ loadError }}</p>
         <div class="flex gap-2">
-          <AppButton size="sm" @click="load">Retry</AppButton>
-          <AppButton size="sm" variant="ghost" @click="openList">Back to list</AppButton>
+          <Button theme="gray" variant="outline" size="sm" icon-left="lucide-refresh-cw" label="Retry" @click="load" />
+          <Button theme="gray" variant="ghost" size="sm" label="Back to list" @click="openList" />
         </div>
       </div>
 
       <!-- ============ DETAILS ============ -->
       <template v-else-if="tab === 'details'">
-        <div v-if="isReadOnlyDoc" class="mb-4 flex items-start gap-2.5 rounded-md border border-ok/30 bg-ok-bg px-3.5 py-2.5 text-[12px] text-ink-soft">
-          <span class="mt-0.5 text-ok"><AppIcon name="lock" :size="14" /></span>
+        <div v-if="isReadOnlyDoc" class="mb-4 flex items-start gap-2.5 rounded-6 border border-outline-amber-2 bg-surface-amber-1 px-3.5 py-2.5 text-sm text-ink-amber-7">
+          <span class="mt-0.5"><span class="lucide-lock size-3.5" /></span>
           <span>This document is <b>Submitted</b> and is read-only. Use “Cancel Document” to revert it.</span>
         </div>
 
         <!-- meta strip -->
-        <div v-if="isExisting" class="mb-4 flex flex-wrap gap-x-6 gap-y-1 text-[11.5px] text-muted">
-          <span>Owner <span class="text-ink-soft">{{ doc.owner || '—' }}</span></span>
-          <span>Created <span class="tabular-nums text-ink-soft">{{ formatDateTime(doc.creation) || '—' }}</span></span>
-          <span>Modified <span class="tabular-nums text-ink-soft">{{ formatDateTime(doc.modified) || '—' }}</span></span>
-          <span v-if="doc.amended_from">Amended from <span class="font-mono text-ink-soft">{{ doc.amended_from }}</span></span>
+        <div v-if="isExisting" class="mb-4 flex flex-wrap gap-x-6 gap-y-1 text-xs text-ink-gray-5">
+          <span>Owner <span class="text-ink-gray-7">{{ doc.owner || '—' }}</span></span>
+          <span>Created <span class="tabular-nums text-ink-gray-7">{{ formatDateTime(doc.creation) || '—' }}</span></span>
+          <span>Modified <span class="tabular-nums text-ink-gray-7">{{ formatDateTime(doc.modified) || '—' }}</span></span>
+          <span v-if="doc.amended_from">Amended from <span class="font-mono text-ink-gray-7">{{ doc.amended_from }}</span></span>
         </div>
 
-        <div v-if="hasTabs" class="mb-3 flex flex-wrap gap-1 overflow-x-auto border-b border-line">
+        <div v-if="hasTabs" class="mb-3 flex flex-wrap gap-1 overflow-x-auto border-b border-outline-gray-1">
           <button
             v-for="(t, ti) in layout"
             :key="t.key"
             :class="[
-              '-mb-px whitespace-nowrap border-b-2 px-3 py-1.5 text-[12px] font-medium transition-colors',
-              activeDocTab === ti ? 'border-primary text-ink' : 'border-transparent text-muted hover:text-ink',
+              '-mb-px whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-medium transition-colors',
+              activeDocTab === ti ? 'border-outline-gray-4 text-ink-gray-9' : 'border-transparent text-ink-gray-5 hover:text-ink-gray-8',
             ]"
             @click="activeDocTab = ti"
           >
@@ -595,21 +1011,21 @@ watch(
             <section
               v-for="s in t.sections"
               :key="s.key"
-              class="overflow-hidden rounded-lg border border-line bg-white"
+              class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-white"
             >
               <header
                 v-if="s.label || s.collapsible"
-                class="flex items-center justify-between border-b border-line bg-[#fafbfc] px-4 py-2"
+                class="flex items-center justify-between border-b border-outline-gray-1 bg-surface-gray-1 px-4 py-2"
                 :class="s.collapsible ? 'cursor-pointer select-none' : ''"
                 @click="s.collapsible && (collapsedSections[s.key] = !collapsedSections[s.key])"
               >
-                <h3 class="text-[12px] font-semibold uppercase tracking-[0.4px] text-ink-soft">{{ s.label || 'Details' }}</h3>
+                <h3 class="text-xs font-medium uppercase tracking-wide text-ink-gray-5">{{ s.label || 'Details' }}</h3>
                 <button
                   v-if="s.collapsible"
-                  class="rounded p-0.5 text-muted hover:text-ink"
+                  class="rounded-4 p-0.5 text-ink-gray-5 hover:text-ink-gray-8"
                   :aria-expanded="!collapsedSections[s.key]"
                 >
-                  <AppIcon :name="collapsedSections[s.key] ? 'chevron-right' : 'chevron-down'" :size="14" />
+                  <span :class="collapsedSections[s.key] ? 'lucide-chevron-right' : 'lucide-chevron-down'" class="size-3.5" />
                 </button>
               </header>
 
@@ -620,11 +1036,11 @@ watch(
                 <template v-for="col in s.columns" :key="col.key">
                   <template v-for="f in col.fields" :key="f.fieldname">
                     <!-- HTML / Heading -->
-                    <div v-if="f.fieldtype === 'HTML'" :class="['min-w-0 text-[12.5px] text-ink-soft', htmlFieldSpan(col.span)]">
+                    <div v-if="f.fieldtype === 'HTML'" :class="['min-w-0 text-sm text-ink-gray-7', htmlFieldSpan(col.span)]">
                       <div v-html="String(f.options || '')" />
                     </div>
-                    <div v-else-if="f.fieldtype === 'Heading'" class="md:col-span-12 border-b border-line-soft pb-1 pt-1">
-                      <span class="text-[12.5px] font-semibold text-ink">{{ f.label }}</span>
+                    <div v-else-if="f.fieldtype === 'Heading'" class="md:col-span-12 border-b border-outline-gray-1 pb-1 pt-1">
+                      <span class="text-sm font-semibold text-ink-gray-9">{{ f.label }}</span>
                     </div>
 
                     <!-- Child table spans full width -->
@@ -639,20 +1055,22 @@ watch(
                     </div>
 
                     <div v-else :class="['min-w-0', spanClass(col.span === 12 ? 6 : col.span)]">
-                      <label class="mb-1 flex items-center gap-1 text-[12px] font-medium text-ink-soft">
+                      <label class="mb-1 flex items-center gap-1 text-xs font-medium text-ink-gray-5">
                         <span class="truncate">{{ f.label || f.fieldname }}</span>
-                        <span v-if="isReqd(f)" class="text-danger">*</span>
-                        <span v-if="f.fieldtype === 'Link' && f.options" class="ml-auto shrink-0 text-[10.5px] font-normal text-faint">→ {{ f.options }}</span>
+                        <span v-if="isReqd(f)" class="text-ink-red-7">*</span>
+                        <span v-if="f.fieldtype === 'Link' && f.options" class="ml-auto shrink-0 text-xs font-normal text-ink-gray-4">→ {{ f.options }}</span>
                       </label>
                       <DocFieldInput
                         :field="f"
                         :model-value="fieldValue(f)"
                         :disabled="isReadOnly(f)"
                         :error="fieldErrors[f.fieldname]"
+                        :doctype="props.doctype"
+                        :docname="attachTarget"
                         @update:model-value="(v: unknown) => setValue(f, v)"
                       />
-                      <p v-if="fieldErrors[f.fieldname]" class="mt-1 text-[11px] text-danger">{{ fieldErrors[f.fieldname] }}</p>
-                      <p v-else-if="f.description" class="mt-1 text-[11px] text-faint">{{ f.description }}</p>
+                      <p v-if="fieldErrors[f.fieldname]" class="mt-1 text-xs text-ink-red-7">{{ fieldErrors[f.fieldname] }}</p>
+                      <p v-else-if="f.description" class="mt-1 text-xs text-ink-gray-4">{{ f.description }}</p>
                     </div>
                   </template>
                 </template>
@@ -660,52 +1078,152 @@ watch(
             </section>
           </div>
 
-          <div v-if="activeLayoutTab.sections.length === 0" class="rounded-lg border border-line bg-white px-6 py-12 text-center text-[12.5px] text-muted">
+          <div v-if="activeLayoutTab.sections.length === 0" class="rounded-8 border border-outline-gray-1 bg-surface-white px-6 py-12 text-center text-sm text-ink-gray-5">
             This DocType has no fields defined yet.
-            <RouterLink :to="`/doctypes/${doctype}`" class="ml-1 text-primary hover:underline">Add fields in the builder</RouterLink>.
+            <RouterLink :to="`/doctypes/${doctype}`" class="ml-1 text-ink-gray-9 underline hover:text-ink-gray-7">Add fields in the builder</RouterLink>.
           </div>
         </div>
 
         <div class="mt-5 flex items-center justify-end gap-2">
-          <AppButton @click="openList">Back to List</AppButton>
-          <AppButton variant="primary" :loading="saving" :disabled="isReadOnlyDoc" @click="save">Save</AppButton>
+          <Button theme="gray" variant="outline" size="sm" label="Back to List" @click="openList" />
+          <Button theme="gray" variant="solid" size="sm" label="Save" :loading="saving" :disabled="isReadOnlyDoc" @click="save" />
+        </div>
+      </template>
+
+      <!-- ============ ACTIVITY (comments + timeline) ============ -->
+      <template v-else-if="tab === 'comments'">
+        <div class="rounded-8 border border-outline-gray-1 bg-surface-white">
+          <div class="space-y-3 border-b border-outline-gray-1 px-4 py-3">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="mr-1 text-xs font-medium text-ink-gray-5">Tags</span>
+              <span
+                v-for="tag in tags"
+                :key="tag"
+                class="inline-flex items-center gap-1 rounded-full bg-surface-blue-1 px-2 py-0.5 text-xs font-medium text-ink-blue-7"
+              >
+                {{ tag }}
+                <button class="text-ink-blue-6 hover:text-ink-blue-8" type="button" :disabled="tagBusy" @click="removeDocTag(tag)">×</button>
+              </span>
+              <input
+                v-model="tagInput"
+                placeholder="Add tag…"
+                class="w-28 rounded-4 border border-outline-gray-2 bg-surface-white px-2 py-1 text-xs text-ink-gray-8 outline-none focus:border-outline-gray-4"
+                :disabled="tagBusy"
+                @keydown.enter.prevent="addDocTag"
+              />
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="mr-1 text-xs font-medium text-ink-gray-5">Assigned to</span>
+              <span
+                v-for="assignment in assignments"
+                :key="assignment.name"
+                class="inline-flex items-center gap-1 rounded-full bg-surface-gray-2 px-2 py-0.5 text-xs text-ink-gray-7"
+              >
+                {{ assignment.allocated_to }}
+                <span class="text-[10px] uppercase text-ink-gray-4">{{ assignment.status }}</span>
+                <button class="text-ink-gray-4 hover:text-ink-red-7" type="button" :disabled="assignBusy" @click="removeAssignee(assignment)">×</button>
+              </span>
+              <span v-if="!assignments.length" class="text-xs text-ink-gray-4">Nobody yet</span>
+              <input
+                v-model="assigneeInput"
+                type="email"
+                placeholder="Assign to email…"
+                class="w-44 rounded-4 border border-outline-gray-2 bg-surface-white px-2 py-1 text-xs text-ink-gray-8 outline-none focus:border-outline-gray-4"
+                :disabled="assignBusy"
+                @keydown.enter.prevent="submitAssignment"
+              />
+            </div>
+          </div>
+
+          <div class="border-b border-outline-gray-1 px-4 py-3">
+            <label class="mb-1.5 block text-xs font-medium text-ink-gray-5" for="comment-box">Add a comment</label>
+            <textarea
+              id="comment-box"
+              v-model="commentText"
+              rows="3"
+              placeholder="Write a comment…"
+              class="w-full resize-y rounded-6 border border-outline-gray-2 bg-surface-white px-3 py-2 text-sm text-ink-gray-9 outline-none focus:border-outline-gray-4 disabled:opacity-60"
+              :disabled="commentPosting"
+              @keydown.ctrl.enter="postComment"
+            />
+            <div class="mt-2 flex items-center justify-between">
+              <span class="text-xs text-ink-gray-4">Ctrl+Enter to post</span>
+              <Button theme="gray" variant="solid" size="sm" label="Comment" :loading="commentPosting" :disabled="!commentText.trim()" @click="postComment" />
+            </div>
+          </div>
+
+          <div v-if="commentsLoading" class="flex items-center gap-2 px-4 py-10 text-sm text-ink-gray-5">
+            <svg class="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity="0.25" />
+              <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+            </svg>
+            Loading activity…
+          </div>
+          <div v-else-if="activity.length === 0" class="flex flex-col items-center gap-2 px-6 py-14 text-center">
+            <div class="flex h-10 w-10 items-center justify-center rounded-8 bg-surface-gray-2 text-ink-gray-6">
+              <span class="lucide-message-square size-5" />
+            </div>
+            <p class="text-sm font-medium text-ink-gray-8">No activity yet</p>
+            <p class="max-w-sm text-sm text-ink-gray-5">Comments and field changes on this document will appear here.</p>
+          </div>
+          <ol v-else class="divide-y divide-outline-gray-1">
+            <li v-for="item in activity" :key="item.key" class="flex gap-3 px-4 py-3">
+              <span class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-gray-2 text-[10px] font-semibold text-ink-gray-7">
+                {{ item.author.slice(0, 1).toUpperCase() }}
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-baseline gap-x-2">
+                  <span class="text-sm font-medium text-ink-gray-9">{{ item.author }}</span>
+                  <span v-if="item.kind === 'comment'" class="rounded-4 bg-surface-gray-2 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ink-gray-5">Comment</span>
+                  <span class="text-xs tabular-nums text-ink-gray-4">{{ formatDateTime(item.creation) }}</span>
+                </div>
+                <p v-if="item.kind === 'comment'" class="mt-1 whitespace-pre-wrap break-words text-sm text-ink-gray-7">{{ item.body }}</p>
+                <div v-else class="mt-1 space-y-1 text-xs">
+                  <p v-if="item.summary?.added.length" class="text-ink-green-7">Added: <span class="font-mono">{{ item.summary.added.join(', ') }}</span></p>
+                  <p v-if="item.summary?.changed.length" class="text-ink-gray-7">Changed: <span class="font-mono">{{ item.summary.changed.join(', ') }}</span></p>
+                  <p v-if="item.summary?.removed.length" class="text-ink-red-7">Removed: <span class="font-mono">{{ item.summary.removed.join(', ') }}</span></p>
+                  <p v-if="!item.summary?.added.length && !item.summary?.changed.length && !item.summary?.removed.length" class="text-ink-gray-4">Document updated.</p>
+                </div>
+              </div>
+            </li>
+          </ol>
         </div>
       </template>
 
       <!-- ============ VERSIONS ============ -->
       <template v-else>
-        <div v-if="versionsLoading" class="flex items-center gap-2 py-16 text-[13px] text-muted">
+        <div v-if="versionsLoading" class="flex items-center gap-2 py-16 text-sm text-ink-gray-5">
           <svg class="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none">
             <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity="0.25" />
             <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
           </svg>
           Loading versions…
         </div>
-        <div v-else-if="versions.length === 0" class="flex flex-col items-center gap-2 rounded-lg border border-line bg-white px-6 py-14 text-center">
-          <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-primary-light text-primary">
-            <AppIcon name="history" :size="20" />
+        <div v-else-if="versions.length === 0" class="flex flex-col items-center gap-2 rounded-8 border border-outline-gray-1 bg-surface-white px-6 py-14 text-center">
+          <div class="flex h-10 w-10 items-center justify-center rounded-8 bg-surface-gray-2 text-ink-gray-6">
+            <span class="lucide-history size-5" />
           </div>
-          <p class="text-[13px] font-medium text-ink">No versions recorded</p>
-          <p class="max-w-sm text-[12px] text-muted">Changes to this document will appear here once tracking is enabled.</p>
+          <p class="text-sm font-medium text-ink-gray-8">No versions recorded</p>
+          <p class="max-w-sm text-sm text-ink-gray-5">Changes to this document will appear here once tracking is enabled.</p>
         </div>
         <ol v-else class="relative space-y-0">
           <li v-for="(v, i) in versions" :key="v.name || i" class="relative flex gap-3 pb-5">
             <div class="relative flex flex-col items-center">
-              <span class="mt-1 flex h-6 w-6 items-center justify-center rounded-full bg-primary-light text-[10px] font-semibold text-primary">
+              <span class="mt-1 flex h-6 w-6 items-center justify-center rounded-full bg-surface-gray-2 text-[10px] font-semibold text-ink-gray-7">
                 {{ (v.owner || '?').slice(0, 1).toUpperCase() }}
               </span>
-              <span v-if="i < versions.length - 1" class="mt-1 w-px flex-1 bg-line" />
+              <span v-if="i < versions.length - 1" class="mt-1 w-px flex-1 bg-outline-gray-1" />
             </div>
-            <div class="min-w-0 flex-1 rounded-lg border border-line bg-white px-3.5 py-2.5">
+            <div class="min-w-0 flex-1 rounded-8 border border-outline-gray-1 bg-surface-white px-3.5 py-2.5">
               <div class="flex flex-wrap items-baseline gap-x-2">
-                <span class="text-[12.5px] font-medium text-ink">{{ v.owner || 'Unknown' }}</span>
-                <span class="text-[11.5px] tabular-nums text-faint">{{ formatDateTime(v.creation) }}</span>
+                <span class="text-sm font-medium text-ink-gray-9">{{ v.owner || 'Unknown' }}</span>
+                <span class="text-xs tabular-nums text-ink-gray-4">{{ formatDateTime(v.creation) }}</span>
               </div>
-              <div class="mt-1.5 space-y-1 text-[11.5px]">
-                <p v-if="versionSummary(v).added.length" class="text-ok">Added: <span class="font-mono">{{ versionSummary(v).added.join(', ') }}</span></p>
-                <p v-if="versionSummary(v).changed.length" class="text-ink-soft">Changed: <span class="font-mono">{{ versionSummary(v).changed.join(', ') }}</span></p>
-                <p v-if="versionSummary(v).removed.length" class="text-danger">Removed: <span class="font-mono">{{ versionSummary(v).removed.join(', ') }}</span></p>
-                <p v-if="!versionSummary(v).added.length && !versionSummary(v).changed.length && !versionSummary(v).removed.length" class="text-faint">No field changes recorded.</p>
+              <div class="mt-1.5 space-y-1 text-xs">
+                <p v-if="versionSummary(v).added.length" class="text-ink-green-7">Added: <span class="font-mono">{{ versionSummary(v).added.join(', ') }}</span></p>
+                <p v-if="versionSummary(v).changed.length" class="text-ink-gray-7">Changed: <span class="font-mono">{{ versionSummary(v).changed.join(', ') }}</span></p>
+                <p v-if="versionSummary(v).removed.length" class="text-ink-red-7">Removed: <span class="font-mono">{{ versionSummary(v).removed.join(', ') }}</span></p>
+                <p v-if="!versionSummary(v).added.length && !versionSummary(v).changed.length && !versionSummary(v).removed.length" class="text-ink-gray-4">No field changes recorded.</p>
               </div>
             </div>
           </li>

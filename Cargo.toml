@@ -1,5 +1,5 @@
 [workspace]
-members = ["migration", "crates/sea-orm-turso", "crates/rweb-web"]
+members = ["migration", "crates/sea-orm-turso", "crates/rweb-web", "xtask"]
 
 [package]
 name = "rweb"
@@ -18,6 +18,15 @@ default = ["full"]
 lite = []
 full = ["lite"]
 
+# The dev link step dominated Windows builds: full DWARF for every dependency
+# went through the slow PDB merge. Line tables for our crates and no external
+# debug info keeps backtraces usable while cutting link time.
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.tiny]
 inherits = "release"
 opt-level = "z"
@@ -35,11 +44,15 @@ loco-rs = { version = "1.1" }
 loco-rs = { workspace = true  }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
+serde_yaml = { version = "0.9" }
 tokio = { version = "1.45", default-features = false, features = [
   "rt-multi-thread",
+  "sync",
+  "time",
 ] }
+tokio-stream = { version = "0.1", features = ["sync"] }
 async-trait = { version = "0.1" }
-axum = { version = "0.8" }
+axum = { version = "0.8", features = ["multipart"] }
 tracing = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 regex = { version = "1.11" }
@@ -60,6 +73,11 @@ ts-rs = { version = "12", features = ["chrono-impl", "serde-compat"] }
 include_dir = { version = "0.7" }
 mime_guess = "2"
 sea-orm-turso = { path = "crates/sea-orm-turso" }
+typst = { version = "0.13", default-features = false }
+typst-as-lib = { version = "0.13", features = ["typst-kit-fonts", "typst-kit-embed-fonts"] }
+typst-pdf = "0.13"
+rquickjs = "0.9"
+minijinja = { version = "2", features = ["loader", "json", "builtins"] }
 
 [[bin]]
 name = "rweb-cli"

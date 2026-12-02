@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { INPUT_CLASS, MONO_INPUT_CLASS, TEXTAREA_CLASS } from './styles'
-import type { DocField } from '../api'
+import { uploadFile, type DocField } from '../api'
+import { toast } from '../toast'
 import {
   formatNumber,
   fromDatetimeLocal,
@@ -17,6 +18,8 @@ const props = defineProps<{
   modelValue: unknown
   disabled?: boolean
   error?: string | null
+  doctype?: string
+  docname?: string
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: unknown): void }>()
 
@@ -111,6 +114,29 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
     [which]: num === null || Number.isNaN(num) ? null : num,
   })
 }
+
+const uploading = ref(false)
+const filePicker = ref<HTMLInputElement | null>(null)
+
+async function onPickFile(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  uploading.value = true
+  try {
+    const uploaded = await uploadFile(file, {
+      doctype: props.doctype,
+      docname: props.docname || undefined,
+      isPrivate: Boolean(props.docname),
+    })
+    emit('update:modelValue', uploaded.file_url)
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : 'Upload failed')
+  } finally {
+    uploading.value = false
+  }
+}
 </script>
 
 <template>
@@ -123,7 +149,7 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
     <span class="relative inline-flex h-4 w-4 items-center justify-center">
       <input
         type="checkbox"
-        class="peer h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-field-border bg-white transition-colors checked:border-primary checked:bg-primary disabled:cursor-not-allowed"
+        class="peer h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-outline-gray-2 bg-surface-white transition-colors checked:border-surface-gray-9 checked:bg-surface-gray-9 disabled:cursor-not-allowed"
         :checked="isChecked"
         :disabled="disabled"
         @change="onCheckbox"
@@ -132,13 +158,13 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
         <path d="m4 12 5 5L20 6" />
       </svg>
     </span>
-    <span class="text-[12.5px] text-ink-soft">{{ isChecked ? 'Yes' : 'No' }}</span>
+    <span class="text-[12.5px] text-ink-gray-7">{{ isChecked ? 'Yes' : 'No' }}</span>
   </label>
 
   <!-- Select -->
   <div v-else-if="type === 'Select'" class="relative">
     <select
-      :class="[INPUT_CLASS, 'cursor-pointer appearance-none pr-7', error ? 'border-danger' : '']"
+      :class="[INPUT_CLASS, 'cursor-pointer appearance-none pr-7', error ? 'border-outline-red-3' : '']"
       :value="toText(modelValue)"
       :disabled="disabled"
       @change="onSelectChange"
@@ -147,13 +173,13 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
       <option v-if="selectOptions.length === 0" disabled value="__none">No options defined</option>
       <option v-for="o in selectOptions" :key="o" :value="o">{{ o }}</option>
     </select>
-    <svg class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-faint" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6" /></svg>
+    <svg class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink-gray-4" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6" /></svg>
   </div>
 
   <!-- Long / code text -->
   <textarea
     v-else-if="isLongText"
-    :class="[TEXTAREA_CLASS, ['Code', 'JSON'].includes(type) ? 'font-mono text-[12px] min-h-[96px]' : '', type === 'Small Text' ? 'min-h-[48px]' : '', type === 'Text Editor' || type === 'HTML Editor' || type === 'Markdown Editor' ? 'min-h-[140px]' : '', error ? 'border-danger' : '']"
+    :class="[TEXTAREA_CLASS, ['Code', 'JSON'].includes(type) ? 'font-mono text-[12px] min-h-[96px]' : '', type === 'Small Text' ? 'min-h-[48px]' : '', type === 'Text Editor' || type === 'HTML Editor' || type === 'Markdown Editor' ? 'min-h-[140px]' : '', error ? 'border-outline-red-3' : '']"
     :value="textValue"
     :placeholder="field.placeholder"
     :disabled="disabled"
@@ -165,7 +191,7 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
   <input
     v-else-if="isNumeric"
     type="number"
-    :class="[INPUT_CLASS, error ? 'border-danger' : '', type === 'Int' || type === 'Rating' ? 'text-right tabular-nums' : 'text-right tabular-nums']"
+    :class="[INPUT_CLASS, error ? 'border-outline-red-3' : '', type === 'Int' || type === 'Rating' ? 'text-right tabular-nums' : 'text-right tabular-nums']"
     :value="numberValue"
     :step="type === 'Int' || type === 'Rating' ? '1' : 'any'"
     :min="field.non_negative === 1 || field.non_negative === true ? '0' : undefined"
@@ -179,7 +205,7 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
   <input
     v-else-if="type === 'Date'"
     type="date"
-    :class="[INPUT_CLASS, error ? 'border-danger' : '']"
+    :class="[INPUT_CLASS, error ? 'border-outline-red-3' : '']"
     :value="dateValue"
     :disabled="disabled"
     :readonly="field.read_only === 1 || field.read_only === true"
@@ -188,7 +214,7 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
   <input
     v-else-if="type === 'Datetime'"
     type="datetime-local"
-    :class="[INPUT_CLASS, error ? 'border-danger' : '']"
+    :class="[INPUT_CLASS, error ? 'border-outline-red-3' : '']"
     :value="datetimeValue"
     :disabled="disabled"
     :readonly="field.read_only === 1 || field.read_only === true"
@@ -197,7 +223,7 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
   <input
     v-else-if="type === 'Time'"
     type="time"
-    :class="[INPUT_CLASS, error ? 'border-danger' : '']"
+    :class="[INPUT_CLASS, error ? 'border-outline-red-3' : '']"
     :value="timeValue"
     :disabled="disabled"
     :readonly="field.read_only === 1 || field.read_only === true"
@@ -208,14 +234,14 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
   <div v-else-if="type === 'Color'" class="flex items-center gap-2">
     <input
       type="color"
-      class="h-7 w-9 cursor-pointer rounded-md border border-field-border bg-white p-0.5"
+      class="h-7 w-9 cursor-pointer rounded-6 border border-outline-gray-2 bg-surface-white p-0.5"
       :value="colorValue"
       :disabled="disabled"
       @input="onColor"
     />
     <input
       type="text"
-      :class="[INPUT_CLASS, 'font-mono', error ? 'border-danger' : '']"
+      :class="[INPUT_CLASS, 'font-mono', error ? 'border-outline-red-3' : '']"
       :value="toText(modelValue)"
       :disabled="disabled"
       placeholder="#000000"
@@ -234,25 +260,41 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
       min="0"
       max="5"
       step="1"
-      class="h-1.5 w-32 cursor-pointer accent-primary"
+      class="h-1.5 w-32 cursor-pointer accent-[#171717]"
       :value="numberValue === '' ? 0 : Number(numberValue)"
       :disabled="disabled"
       @input="onNumberInput"
     />
-    <span class="w-8 text-[12px] tabular-nums text-ink-soft">{{ numberValue === '' ? '—' : numberValue }}<span class="text-faint">/5</span></span>
+    <span class="w-8 text-[12px] tabular-nums text-ink-gray-7">{{ numberValue === '' ? '—' : numberValue }}<span class="text-ink-gray-4">/5</span></span>
   </div>
   <div v-else-if="type === 'Attach' || type === 'Attach Image' || type === 'Image'" class="flex items-center gap-2">
     <input
       type="text"
-      :class="[INPUT_CLASS, 'font-mono text-[12px]', error ? 'border-danger' : '']"
+      :class="[INPUT_CLASS, 'font-mono text-[12px]', error ? 'border-outline-red-3' : '']"
       :value="textValue"
       :placeholder="field.placeholder || '/files/…'"
       :disabled="disabled"
       @input="onInput"
     />
-    <span v-if="textValue" class="shrink-0 text-faint" title="File reference">
+    <a
+      v-if="textValue"
+      :href="textValue"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="shrink-0 text-ink-gray-4 hover:text-ink-gray-9"
+      title="Open file"
+    >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z" /><path d="M14 3v5h5" /></svg>
-    </span>
+    </a>
+    <button
+      type="button"
+      class="shrink-0 rounded-6 border border-outline-gray-2 bg-surface-white px-2 py-1 text-[12px] text-ink-gray-7 transition-colors hover:border-outline-gray-4 hover:text-ink-gray-9 disabled:cursor-not-allowed disabled:opacity-60"
+      :disabled="disabled || uploading"
+      @click="filePicker?.click()"
+    >
+      {{ uploading ? 'Uploading…' : 'Upload' }}
+    </button>
+    <input ref="filePicker" type="file" class="hidden" :disabled="disabled || uploading" @change="onPickFile" />
   </div>
 
   <!-- Password / Barcode / Link / Data / unknown -->
@@ -261,7 +303,7 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
       :type="isPassword ? 'password' : 'text'"
       :class="[
         type === 'Link' || type === 'Dynamic Link' || type === 'Code' || type === 'JSON' ? MONO_INPUT_CLASS : INPUT_CLASS,
-        error ? 'border-danger' : '',
+        error ? 'border-outline-red-3' : '',
         type === 'Link' || type === 'Dynamic Link' ? 'pr-6' : '',
       ]"
       :value="textValue"
@@ -272,14 +314,14 @@ function onGeo(which: 'lat' | 'lng', ev: Event) {
     />
     <span
       v-if="type === 'Link'"
-      class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-faint"
+      class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink-gray-4"
       :title="`Links to ${field.options || 'another DocType'}`"
     >
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1" /><path d="M14 10a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1" /></svg>
     </span>
     <span
       v-else-if="type === 'Dynamic Link'"
-      class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-faint"
+      class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-ink-gray-4"
       :title="`Target from ${field.options || 'a doctype field'}`"
     >
       dyn

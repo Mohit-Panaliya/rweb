@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import AppButton from './AppButton.vue'
-import AppIcon from './AppIcon.vue'
+import { Button, Dialog } from 'frappe-ui'
 import CheckBox from './CheckBox.vue'
 import SelectInput from './SelectInput.vue'
 import TextInput from './TextInput.vue'
@@ -151,156 +150,142 @@ function setType(t: string) {
 </script>
 
 <template>
-  <Transition
-    enter-active-class="transition-opacity duration-150"
-    enter-from-class="opacity-0"
-    leave-active-class="transition-opacity duration-100"
-    leave-to-class="opacity-0"
+  <Dialog
+    :open="open"
+    size="lg"
+    :title="mode === 'add' ? 'Add Field' : 'Edit Field'"
+    :message="mode === 'add' ? 'Define a new field on this DocType' : form.fieldname || 'Field'"
+    @update:open="(v: boolean) => { if (!v) emit('close') }"
   >
-    <div v-if="open" class="fixed inset-0 z-50 flex justify-end">
-      <div class="absolute inset-0 bg-black/30" @click="emit('close')" />
-      <aside class="relative flex h-full w-full max-w-[480px] flex-col bg-white shadow-2xl">
-        <header class="flex items-center justify-between border-b border-line px-5 py-3">
+    <div class="space-y-3.5">
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="mb-1 block text-xs font-medium text-ink-gray-5">Fieldname <span class="text-ink-red-7">*</span></label>
+          <input
+            v-model="form.fieldname"
+            :class="[INPUT_CLASS, 'font-mono text-xs', errors.fieldname ? 'border-outline-red-3' : '']"
+            placeholder="e.g. customer_name"
+            @blur="onFieldnameBlur"
+          />
+          <p v-if="errors.fieldname" class="mt-1 text-xs text-ink-red-7">{{ errors.fieldname }}</p>
+        </div>
+        <div>
+          <label class="mb-1 block text-xs font-medium text-ink-gray-5">Label</label>
+          <input
+            v-model="form.label"
+            :class="INPUT_CLASS"
+            placeholder="Auto from fieldname"
+            @input="labelTouched = true"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label class="mb-1 block text-xs font-medium text-ink-gray-5">Fieldtype <span class="text-ink-red-7">*</span></label>
+        <div class="relative">
+          <select
+            :class="[INPUT_CLASS, 'cursor-pointer appearance-none pr-7', errors.fieldtype ? 'border-outline-red-3' : '']"
+            :value="form.fieldtype"
+            @change="setType(($event.target as HTMLSelectElement).value)"
+          >
+            <optgroup v-for="g in FIELD_TYPE_GROUPS" :key="g.group" :label="g.group">
+              <option v-for="t in g.types" :key="g.group + t" :value="t">{{ t }}</option>
+            </optgroup>
+          </select>
+          <span class="lucide-chevron-down pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-ink-gray-4" />
+        </div>
+        <p v-if="errors.fieldtype" class="mt-1 text-xs text-ink-red-7">{{ errors.fieldtype }}</p>
+      </div>
+
+      <div v-if="LAYOUT_TYPES.includes(form.fieldtype) && form.fieldtype !== 'Section Break' && form.fieldtype !== 'Tab Break'">
+        <label class="mb-1 block text-xs font-medium text-ink-gray-5">Column width (fraction, optional)</label>
+        <SelectInput v-model="form.columns as number | null" :options="[{ value: 0, label: 'Auto' }, { value: 1, label: 'Full width (1)' }, { value: 2, label: 'Half (2)' }, { value: 3, label: 'Third (3)' }]" />
+      </div>
+
+      <div v-if="form.fieldtype === 'HTML'">
+        <label class="mb-1 block text-xs font-medium text-ink-gray-5">HTML</label>
+        <textarea v-model="form.options" :class="[TEXTAREA_CLASS, 'font-mono text-xs']" placeholder="<p>Static content</p>" />
+      </div>
+
+      <div v-if="form.fieldtype === 'Heading'">
+        <label class="mb-1 block text-xs font-medium text-ink-gray-5">Heading text</label>
+        <input v-model="form.label" :class="INPUT_CLASS" placeholder="Section heading" />
+      </div>
+
+      <div v-if="supportsOptions">
+        <label class="mb-1 block text-xs font-medium text-ink-gray-5">{{ optionsLabel }}</label>
+        <textarea
+          v-if="form.fieldtype === 'Select'"
+          v-model="form.options"
+          :class="[TEXTAREA_CLASS, errors.options ? 'border-outline-red-3' : '']"
+          :placeholder="optionsPlaceholder"
+          rows="4"
+        />
+        <input
+          v-else
+          v-model="form.options"
+          :class="[INPUT_CLASS, errors.options ? 'border-outline-red-3' : '']"
+          :placeholder="optionsPlaceholder"
+        />
+        <p v-if="errors.options" class="mt-1 text-xs text-ink-red-7">{{ errors.options }}</p>
+      </div>
+
+      <div v-if="!noValue" class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="mb-1 block text-xs font-medium text-ink-gray-5">Default</label>
+          <input v-model="form.default as string" :class="INPUT_CLASS" placeholder="Default value" />
+        </div>
+        <div>
+          <label class="mb-1 block text-xs font-medium text-ink-gray-5">Permlevel</label>
+          <SelectInput v-model="form.permlevel as number" :options="permlevelOptions" />
+        </div>
+      </div>
+
+      <div v-if="!noValue">
+        <label class="mb-1 block text-xs font-medium text-ink-gray-5">Placeholder</label>
+        <input v-model="form.placeholder" :class="INPUT_CLASS" placeholder="Input placeholder hint" />
+      </div>
+
+      <div v-if="!noValue" class="rounded-6 border border-outline-gray-1 bg-surface-gray-1 px-3 py-2.5">
+        <p class="mb-2 text-xs font-medium uppercase tracking-wide text-ink-gray-5">Field behaviour</p>
+        <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+          <CheckBox v-model="form.reqd" label="Required" />
+          <CheckBox v-model="form.unique" label="Unique" />
+          <CheckBox v-model="form.read_only" label="Read only" />
+          <CheckBox v-model="form.hidden" label="Hidden" />
+          <CheckBox v-model="form.in_list_view" label="In list view" />
+          <CheckBox v-model="form.in_standard_filter" label="In standard filter" />
+          <CheckBox v-model="form.allow_on_submit" label="Allow on submit" />
+          <CheckBox v-model="form.non_negative" label="Non negative" />
+        </div>
+      </div>
+
+      <div v-if="!noValue && !['Table', 'Table MultiSelect'].includes(form.fieldtype)" class="space-y-3">
+        <div class="grid grid-cols-2 gap-3">
           <div>
-            <h2 class="text-[14px] font-semibold text-ink">{{ mode === 'add' ? 'Add Field' : 'Edit Field' }}</h2>
-            <p class="text-[11.5px] text-muted">{{ mode === 'add' ? 'Define a new field on this DocType' : form.fieldname || 'Field' }}</p>
+            <label class="mb-1 block text-xs font-medium text-ink-gray-5">Depends on</label>
+            <input v-model="form.depends_on" :class="[INPUT_CLASS, 'font-mono text-xs']" placeholder="eval:doc.status=='Open'" />
           </div>
-          <button class="rounded p-1 text-muted hover:bg-hover hover:text-ink" aria-label="Close" @click="emit('close')">
-            <AppIcon name="x" :size="16" />
-          </button>
-        </header>
-
-        <div class="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="mb-1 block text-[12px] font-medium text-ink-soft">Fieldname <span class="text-danger">*</span></label>
-              <input
-                v-model="form.fieldname"
-                :class="[INPUT_CLASS, 'font-mono text-[12px]', errors.fieldname ? 'border-danger' : '']"
-                placeholder="e.g. customer_name"
-                @blur="onFieldnameBlur"
-              />
-              <p v-if="errors.fieldname" class="mt-1 text-[11px] text-danger">{{ errors.fieldname }}</p>
-            </div>
-            <div>
-              <label class="mb-1 block text-[12px] font-medium text-ink-soft">Label</label>
-              <input
-                v-model="form.label"
-                :class="INPUT_CLASS"
-                placeholder="Auto from fieldname"
-                @input="labelTouched = true"
-              />
-            </div>
-          </div>
-
           <div>
-            <label class="mb-1 block text-[12px] font-medium text-ink-soft">Fieldtype <span class="text-danger">*</span></label>
-            <div class="relative">
-              <select
-                :class="[INPUT_CLASS, 'cursor-pointer appearance-none pr-7', errors.fieldtype ? 'border-danger' : '']"
-                :value="form.fieldtype"
-                @change="setType(($event.target as HTMLSelectElement).value)"
-              >
-                <optgroup v-for="g in FIELD_TYPE_GROUPS" :key="g.group" :label="g.group">
-                  <option v-for="t in g.types" :key="g.group + t" :value="t">{{ t }}</option>
-                </optgroup>
-              </select>
-              <svg class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-faint" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6" /></svg>
-            </div>
-            <p v-if="errors.fieldtype" class="mt-1 text-[11px] text-danger">{{ errors.fieldtype }}</p>
-          </div>
-
-          <div v-if="LAYOUT_TYPES.includes(form.fieldtype) && form.fieldtype !== 'Section Break' && form.fieldtype !== 'Tab Break'">
-            <label class="mb-1 block text-[12px] font-medium text-ink-soft">Column width (fraction, optional)</label>
-            <SelectInput v-model="form.columns as number | null" :options="[{ value: 0, label: 'Auto' }, { value: 1, label: 'Full width (1)' }, { value: 2, label: 'Half (2)' }, { value: 3, label: 'Third (3)' }]" />
-          </div>
-
-          <div v-if="form.fieldtype === 'HTML'">
-            <label class="mb-1 block text-[12px] font-medium text-ink-soft">HTML</label>
-            <textarea v-model="form.options" :class="[TEXTAREA_CLASS, 'font-mono text-[12px]']" placeholder="<p>Static content</p>" />
-          </div>
-
-          <div v-if="form.fieldtype === 'Heading'">
-            <label class="mb-1 block text-[12px] font-medium text-ink-soft">Heading text</label>
-            <input v-model="form.label" :class="INPUT_CLASS" placeholder="Section heading" />
-          </div>
-
-          <div v-if="supportsOptions">
-            <label class="mb-1 block text-[12px] font-medium text-ink-soft">{{ optionsLabel }}</label>
-            <textarea
-              v-if="form.fieldtype === 'Select'"
-              v-model="form.options"
-              :class="[TEXTAREA_CLASS, errors.options ? 'border-danger' : '']"
-              :placeholder="optionsPlaceholder"
-              rows="4"
-            />
-            <input
-              v-else
-              v-model="form.options"
-              :class="[INPUT_CLASS, errors.options ? 'border-danger' : '']"
-              :placeholder="optionsPlaceholder"
-            />
-            <p v-if="errors.options" class="mt-1 text-[11px] text-danger">{{ errors.options }}</p>
-          </div>
-
-          <div v-if="!noValue" class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="mb-1 block text-[12px] font-medium text-ink-soft">Default</label>
-              <input v-model="form.default as string" :class="INPUT_CLASS" placeholder="Default value" />
-            </div>
-            <div>
-              <label class="mb-1 block text-[12px] font-medium text-ink-soft">Permlevel</label>
-              <SelectInput v-model="form.permlevel as number" :options="permlevelOptions" />
-            </div>
-          </div>
-
-          <div v-if="!noValue">
-            <label class="mb-1 block text-[12px] font-medium text-ink-soft">Placeholder</label>
-            <input v-model="form.placeholder" :class="INPUT_CLASS" placeholder="Input placeholder hint" />
-          </div>
-
-          <div v-if="!noValue" class="rounded-md border border-line bg-[#fafbfc] px-3 py-2.5">
-            <p class="mb-2 text-[11px] font-semibold uppercase tracking-wide text-faint">Field behaviour</p>
-            <div class="grid grid-cols-2 gap-x-4 gap-y-2">
-              <CheckBox v-model="form.reqd" label="Required" />
-              <CheckBox v-model="form.unique" label="Unique" />
-              <CheckBox v-model="form.read_only" label="Read only" />
-              <CheckBox v-model="form.hidden" label="Hidden" />
-              <CheckBox v-model="form.in_list_view" label="In list view" />
-              <CheckBox v-model="form.in_standard_filter" label="In standard filter" />
-              <CheckBox v-model="form.allow_on_submit" label="Allow on submit" />
-              <CheckBox v-model="form.non_negative" label="Non negative" />
-            </div>
-          </div>
-
-          <div v-if="!noValue && !['Table', 'Table MultiSelect'].includes(form.fieldtype)" class="space-y-3">
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Depends on</label>
-                <input v-model="form.depends_on" :class="[INPUT_CLASS, 'font-mono text-[12px]']" placeholder="eval:doc.status=='Open'" />
-              </div>
-              <div>
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Mandatory depends on</label>
-                <input v-model="form.mandatory_depends_on" :class="[INPUT_CLASS, 'font-mono text-[12px]']" placeholder="eval:doc.type=='X'" />
-              </div>
-            </div>
-            <div>
-              <label class="mb-1 block text-[12px] font-medium text-ink-soft">Fetch from</label>
-              <input v-model="form.fetch_from" :class="[INPUT_CLASS, 'font-mono text-[12px]']" placeholder="item.item_name" />
-            </div>
-          </div>
-
-          <div>
-            <label class="mb-1 block text-[12px] font-medium text-ink-soft">Description</label>
-            <input v-model="form.description" :class="INPUT_CLASS" placeholder="Helper text shown under the field" />
+            <label class="mb-1 block text-xs font-medium text-ink-gray-5">Mandatory depends on</label>
+            <input v-model="form.mandatory_depends_on" :class="[INPUT_CLASS, 'font-mono text-xs']" placeholder="eval:doc.type=='X'" />
           </div>
         </div>
+        <div>
+          <label class="mb-1 block text-xs font-medium text-ink-gray-5">Fetch from</label>
+          <input v-model="form.fetch_from" :class="[INPUT_CLASS, 'font-mono text-xs']" placeholder="item.item_name" />
+        </div>
+      </div>
 
-        <footer class="flex items-center justify-end gap-2 border-t border-line bg-[#fafbfc] px-5 py-3">
-          <AppButton @click="emit('close')">Cancel</AppButton>
-          <AppButton variant="primary" @click="save">{{ mode === 'add' ? 'Add Field' : 'Update Field' }}</AppButton>
-        </footer>
-      </aside>
+      <div>
+        <label class="mb-1 block text-xs font-medium text-ink-gray-5">Description</label>
+        <input v-model="form.description" :class="INPUT_CLASS" placeholder="Helper text shown under the field" />
+      </div>
     </div>
-  </Transition>
+
+    <template #actions>
+      <Button theme="gray" variant="outline" label="Cancel" @click="emit('close')" />
+      <Button theme="gray" variant="solid" :label="mode === 'add' ? 'Add Field' : 'Update Field'" @click="save" />
+    </template>
+  </Dialog>
 </template>

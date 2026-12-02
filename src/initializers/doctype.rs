@@ -23,6 +23,15 @@ const BOOTSTRAP_SQL: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS \"tabSingles\" (\"doctype\" TEXT NOT NULL, \"fieldname\" TEXT NOT NULL, \"value\" TEXT, PRIMARY KEY (\"doctype\", \"fieldname\"))",
     "CREATE TABLE IF NOT EXISTS \"tabVersion\" (\"name\" TEXT PRIMARY KEY, \"creation\" TEXT NOT NULL, \"modified\" TEXT NOT NULL, \"modified_by\" TEXT NOT NULL, \"owner\" TEXT NOT NULL, \"docstatus\" INTEGER NOT NULL DEFAULT 0, \"idx\" INTEGER NOT NULL DEFAULT 0, \"ref_doctype\" TEXT NOT NULL, \"docname\" TEXT NOT NULL, \"data\" TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS \"tabVersion__doc\" ON \"tabVersion\" (\"ref_doctype\", \"docname\")",
+    "CREATE TABLE IF NOT EXISTS \"__rweb_session\" (\"sid\" TEXT PRIMARY KEY, \"user_pid\" TEXT NOT NULL, \"email\" TEXT NOT NULL, \"created\" TEXT NOT NULL, \"last_seen\" TEXT NOT NULL, \"user_agent\" TEXT)",
+    "CREATE INDEX IF NOT EXISTS \"__rweb_session__email\" ON \"__rweb_session\" (\"email\")",
+    "CREATE TABLE IF NOT EXISTS \"__rweb_api_key\" (\"api_key\" TEXT PRIMARY KEY, \"email\" TEXT NOT NULL, \"secret\" TEXT NOT NULL, \"created\" TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS \"__rweb_api_key__email\" ON \"__rweb_api_key\" (\"email\")",
+    "CREATE TABLE IF NOT EXISTS \"__rweb_user_permission\" (\"user_email\" TEXT NOT NULL, \"allow\" TEXT NOT NULL, \"for_value\" TEXT NOT NULL, \"applicable_for\" TEXT NOT NULL DEFAULT '', \"apply_to_all_doctypes\" INTEGER NOT NULL DEFAULT 1, \"creation\" TEXT NOT NULL, PRIMARY KEY (\"user_email\", \"allow\", \"for_value\", \"applicable_for\"))",
+    "CREATE INDEX IF NOT EXISTS \"__rweb_user_permission__user\" ON \"__rweb_user_permission\" (\"user_email\")",
+    "CREATE TABLE IF NOT EXISTS \"__rweb_doc_share\" (\"name\" TEXT PRIMARY KEY, \"share_doctype\" TEXT NOT NULL, \"doc_name\" TEXT NOT NULL, \"user_email\" TEXT NOT NULL DEFAULT '', \"role\" TEXT NOT NULL DEFAULT '', \"everyone\" INTEGER NOT NULL DEFAULT 0, \"read\" INTEGER NOT NULL DEFAULT 1, \"write\" INTEGER NOT NULL DEFAULT 0, \"share\" INTEGER NOT NULL DEFAULT 0, \"creation\" TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS \"__rweb_doc_share__doc\" ON \"__rweb_doc_share\" (\"share_doctype\", \"doc_name\")",
+    "CREATE INDEX IF NOT EXISTS \"__rweb_doc_share__user\" ON \"__rweb_doc_share\" (\"user_email\")",
 ];
 
 #[async_trait]
@@ -46,6 +55,14 @@ impl Initializer for DocTypeInitializer {
             .map_err(|err| Error::Message(format!("load DocType metadata: {err}")))?;
         if defs.is_empty() {
             defs = seed_doctypes();
+        } else {
+            // Upgrades add built-in DocTypes (User, Role, ...) without
+            // touching any that already exist.
+            for builtin in seed_doctypes() {
+                if !defs.iter().any(|dt| dt.name == builtin.name) {
+                    defs.push(builtin);
+                }
+            }
         }
 
         // Register everything first so link/child validation sees the full set.
@@ -58,7 +75,7 @@ impl Initializer for DocTypeInitializer {
                 .map_err(|err| Error::Message(format!("DocType {}: {err}", dt.name)))?;
             dt.validate_refs(&registry)
                 .map_err(|err| Error::Message(format!("DocType {}: {err}", dt.name)))?;
-            dt.ensure_table(conn)
+            dt.ensure_table(&turso)
                 .await
                 .map_err(|err| Error::Message(format!("sync table for {}: {err}", dt.name)))?;
             dt.save_meta(conn)
@@ -68,7 +85,16 @@ impl Initializer for DocTypeInitializer {
         tracing::info!(count = defs.len(), "DocTypes loaded");
         ctx.shared_store.insert(registry as SharedRegistry);
 
+        // Resume any column conversion interrupted by a restart.
+        crate::schema_migrations::spawn(ctx.clone());
+
+        // Load user JavaScript hooks/methods into the sandbox index.
+        crate::scripts::reload(ctx).await?;
+
         ensure_admin(ctx).await?;
+        crate::users_sync::ensure_roles(ctx).await?;
+        crate::users_sync::mirror_all(ctx).await?;
+        crate::scheduler::spawn(ctx.clone());
         Ok(())
     }
 }
@@ -110,6 +136,9 @@ async fn ensure_admin(ctx: &AppContext) -> Result<()> {
 
     for role in ["Administrator", "System Manager"] {
         crate::authz::grant_role(ctx, &user.email, role).await?;
+    }
+    if let Err(err) = crate::api_keys::ensure(ctx, &user.email, &user.api_key).await {
+        tracing::warn!("Could not provision api key: {err}");
     }
 
     if using_defaults {

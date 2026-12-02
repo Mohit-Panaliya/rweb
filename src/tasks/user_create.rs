@@ -1,6 +1,7 @@
 use loco_rs::prelude::*;
 
 use crate::{
+    api_keys,
     mailers::auth::AuthMailer,
     models::{_entities::users, users::RegisterParams},
 };
@@ -67,6 +68,13 @@ impl Task for UserCreate {
                 );
                 Error::string("Failed to set email verification")
             })?;
+
+        if let Err(err) = api_keys::ensure(app_context, &user.email, &user.api_key).await {
+            tracing::warn!("could not provision api key: {err}");
+        }
+        if let Err(err) = crate::users_sync::ensure_user_row(app_context, &user.email).await {
+            tracing::warn!("could not mirror user into tabUser: {err}");
+        }
 
         // Send welcome email (same as register controller)
         AuthMailer::send_welcome(app_context, &user)

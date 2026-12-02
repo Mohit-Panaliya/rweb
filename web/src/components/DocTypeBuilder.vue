@@ -2,8 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { paths } from '../router'
-import AppButton from './AppButton.vue'
-import AppIcon from './AppIcon.vue'
+import { Button } from 'frappe-ui'
 import CheckBox from './CheckBox.vue'
 import DocFieldEditor from './DocFieldEditor.vue'
 import DocPermGrid from './DocPermGrid.vue'
@@ -171,11 +170,11 @@ function removeField(idx: number) {
 }
 
 function fieldTypeClass(t: string): string {
-  if (isLayoutField({ fieldtype: t })) return 'bg-line-soft text-ink-soft'
-  if (t === 'Table' || t === 'Table MultiSelect') return 'bg-indigo-bg text-indigo'
-  if (['Select'].includes(t)) return 'bg-warn-bg text-warn'
-  if (['Link', 'Dynamic Link'].includes(t)) return 'bg-primary-light text-primary'
-  return 'bg-[#f1f3f5] text-ink-soft'
+  if (isLayoutField({ fieldtype: t })) return 'bg-surface-gray-2 text-ink-gray-7'
+  if (t === 'Table' || t === 'Table MultiSelect') return 'bg-surface-violet-1 text-ink-violet-7'
+  if (['Select'].includes(t)) return 'bg-surface-amber-1 text-ink-amber-7'
+  if (['Link', 'Dynamic Link'].includes(t)) return 'bg-surface-blue-1 text-ink-blue-7'
+  return 'bg-surface-gray-2 text-ink-gray-7'
 }
 
 const layoutIcon = (t: string) => (t === 'Column Break' ? '⇅' : t === 'Tab Break' ? '▤' : '▬')
@@ -338,21 +337,12 @@ watch(
         <StatusPill v-if="flag(dt.issingle)" kind="warn" :dot="false" label="Single" />
       </template>
       <template #actions>
-        <span v-if="modifiedAt" class="mr-1 hidden text-[11.5px] text-faint sm:inline">
+        <span v-if="modifiedAt" class="mr-1 hidden text-[11.5px] text-ink-gray-4 sm:inline">
           Modified {{ formatDateTime(modifiedAt) }}
         </span>
-        <AppButton v-if="isExisting" @click="openRecords">
-          <template #icon><AppIcon name="table" :size="14" /></template>
-          Open Records
-        </AppButton>
-        <AppButton v-if="isExisting" variant="danger" :loading="deleting" @click="removeDocTypeAction">
-          <template #icon><AppIcon name="trash" :size="14" /></template>
-          Delete
-        </AppButton>
-        <AppButton variant="primary" :loading="saving" @click="save">
-          <template #icon><AppIcon name="check" :size="14" /></template>
-          Save
-        </AppButton>
+        <Button v-if="isExisting" theme="gray" variant="subtle" size="sm" icon-left="lucide-table-2" label="Open Records" @click="openRecords" />
+        <Button v-if="isExisting" theme="red" variant="subtle" size="sm" icon-left="lucide-trash-2" label="Delete" :loading="deleting" @click="removeDocTypeAction" />
+        <Button theme="gray" variant="solid" size="sm" icon-left="lucide-check" label="Save" :loading="saving" @click="save" />
       </template>
       <template #tabs>
         <div class="flex gap-1">
@@ -361,13 +351,13 @@ watch(
             :key="t"
             :class="[
               '-mb-px border-b-2 px-3 py-2 text-[12.5px] font-medium capitalize transition-colors',
-              tab === t ? 'border-primary text-primary' : 'border-transparent text-muted hover:border-line hover:text-ink',
+              tab === t ? 'border-outline-gray-4 text-ink-blue-7' : 'border-transparent text-ink-gray-5 hover:border-outline-gray-1 hover:text-ink-gray-9',
             ]"
             @click="tab = t"
           >
             {{ t.charAt(0).toUpperCase() + t.slice(1) }}
-            <span v-if="t === 'fields'" class="ml-1 rounded bg-line-soft px-1 text-[10.5px] text-ink-soft">{{ dt.fields.length }}</span>
-            <span v-else-if="t === 'permissions' && dt.permissions.length" class="ml-1 rounded bg-line-soft px-1 text-[10.5px] text-ink-soft">{{ dt.permissions.length }}</span>
+            <span v-if="t === 'fields'" class="ml-1 rounded bg-surface-gray-2 px-1 text-[10.5px] text-ink-gray-7">{{ dt.fields.length }}</span>
+            <span v-else-if="t === 'permissions' && dt.permissions.length" class="ml-1 rounded bg-surface-gray-2 px-1 text-[10.5px] text-ink-gray-7">{{ dt.permissions.length }}</span>
           </button>
         </div>
       </template>
@@ -375,7 +365,7 @@ watch(
 
     <div class="mx-auto w-full max-w-[1400px] px-6 py-5">
       <!-- Loading / error -->
-      <div v-if="loading" class="flex items-center gap-2 py-16 text-[13px] text-muted">
+      <div v-if="loading" class="flex items-center gap-2 py-16 text-[13px] text-ink-gray-5">
         <svg class="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none">
           <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity="0.25" />
           <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
@@ -383,14 +373,14 @@ watch(
         Loading DocType…
       </div>
       <div v-else-if="loadError" class="flex flex-col items-center gap-3 py-16 text-center">
-        <div class="flex h-10 w-10 items-center justify-center rounded-full bg-danger-bg text-danger">
-          <AppIcon name="alert" :size="20" />
+        <div class="flex h-10 w-10 items-center justify-center rounded-full bg-surface-red-1 text-ink-red-7">
+          <span class="lucide-triangle-alert size-5" />
         </div>
-        <p class="text-[13px] font-medium text-ink">Could not load DocType</p>
-        <p class="max-w-md text-[12px] text-muted">{{ loadError }}</p>
+        <p class="text-[13px] font-medium text-ink-gray-9">Could not load DocType</p>
+        <p class="max-w-md text-[12px] text-ink-gray-5">{{ loadError }}</p>
         <div class="flex gap-2">
-          <AppButton size="sm" @click="load">Retry</AppButton>
-          <AppButton size="sm" variant="ghost" @click="router.push({ name: 'doctype-list' })">Back to DocTypes</AppButton>
+          <Button theme="gray" variant="outline" size="sm" icon-left="lucide-refresh-cw" label="Retry" @click="load" />
+          <Button theme="gray" variant="ghost" size="sm" label="Back to DocTypes" @click="router.push({ name: 'doctype-list' })" />
         </div>
       </div>
 
@@ -399,31 +389,25 @@ watch(
         <section v-show="tab === 'fields'" class="layout-tab-panel">
           <div class="mb-3 flex items-center justify-between">
             <div>
-              <h2 class="text-[13px] font-semibold text-ink">Fields</h2>
-              <p class="text-[11.5px] text-muted">{{ dataFields.length }} data field{{ dataFields.length === 1 ? '' : 's' }} · {{ dt.fields.length - dataFields.length }} layout break{{ dt.fields.length - dataFields.length === 1 ? '' : 's' }}</p>
+              <h2 class="text-[13px] font-semibold text-ink-gray-9">Fields</h2>
+              <p class="text-[11.5px] text-ink-gray-5">{{ dataFields.length }} data field{{ dataFields.length === 1 ? '' : 's' }} · {{ dt.fields.length - dataFields.length }} layout break{{ dt.fields.length - dataFields.length === 1 ? '' : 's' }}</p>
             </div>
-            <AppButton size="sm" variant="primary" @click="openAdd">
-              <template #icon><AppIcon name="plus" :size="13" /></template>
-              Add Field
-            </AppButton>
+            <Button theme="gray" variant="solid" size="sm" icon-left="lucide-plus" label="Add Field" @click="openAdd" />
           </div>
 
-          <div class="overflow-hidden rounded-lg border border-line bg-white">
+          <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-white">
             <div v-if="dt.fields.length === 0" class="flex flex-col items-center gap-2 px-6 py-14 text-center">
-              <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-primary-light text-primary">
-                <AppIcon name="sliders" :size="20" />
+              <div class="flex h-10 w-10 items-center justify-center rounded-8 bg-surface-blue-1 text-ink-blue-7">
+                <span class="lucide-sliders-horizontal size-5" />
               </div>
-              <p class="text-[13px] font-medium text-ink">No fields yet</p>
-              <p class="max-w-sm text-[12px] text-muted">Add fields to define what a record of this DocType stores.</p>
-              <AppButton size="sm" variant="primary" class="mt-1" @click="openAdd">
-                <template #icon><AppIcon name="plus" :size="13" /></template>
-                Add Field
-              </AppButton>
+              <p class="text-[13px] font-medium text-ink-gray-9">No fields yet</p>
+              <p class="max-w-sm text-[12px] text-ink-gray-5">Add fields to define what a record of this DocType stores.</p>
+              <Button theme="gray" variant="solid" size="sm" icon-left="lucide-plus" label="Add Field" class="mt-1" @click="openAdd" />
             </div>
 
             <table v-else class="w-full border-collapse text-[12.5px]">
               <thead>
-                <tr class="border-b border-line bg-[#fafbfc] text-[11px] font-semibold uppercase tracking-[0.3px] text-muted">
+                <tr class="border-b border-outline-gray-1 bg-surface-gray-1 text-[11px] font-semibold uppercase tracking-[0.3px] text-ink-gray-5">
                   <th class="w-16 px-2 py-2 text-left font-semibold">Order</th>
                   <th class="px-3 py-2 text-left font-semibold">Fieldname</th>
                   <th class="px-3 py-2 text-left font-semibold">Label</th>
@@ -437,78 +421,78 @@ watch(
               <tbody>
                 <template v-for="(f, idx) in dt.fields" :key="f.fieldname + ':' + idx">
                   <!-- Layout divider rows -->
-                  <tr v-if="isLayoutField(f)" class="border-b border-line-soft bg-[#fbfcfd]">
+                  <tr v-if="isLayoutField(f)" class="border-b border-outline-gray-1 bg-surface-gray-1">
                     <td class="px-2 py-1">
                       <div class="flex items-center gap-0.5">
-                        <button class="rounded p-0.5 text-faint hover:bg-white hover:text-ink disabled:opacity-30" :disabled="idx === 0" title="Move up" @click="move(idx, -1)">
-                          <AppIcon name="arrow-up" :size="12" />
+                        <button class="rounded p-0.5 text-ink-gray-4 hover:bg-surface-gray-3 hover:text-ink-gray-9 disabled:opacity-30" :disabled="idx === 0" title="Move up" @click="move(idx, -1)">
+                          <span class="lucide-arrow-up size-3" />
                         </button>
-                        <button class="rounded p-0.5 text-faint hover:bg-white hover:text-ink disabled:opacity-30" :disabled="idx === dt.fields.length - 1" title="Move down" @click="move(idx, 1)">
-                          <AppIcon name="arrow-down" :size="12" />
+                        <button class="rounded p-0.5 text-ink-gray-4 hover:bg-surface-gray-3 hover:text-ink-gray-9 disabled:opacity-30" :disabled="idx === dt.fields.length - 1" title="Move down" @click="move(idx, 1)">
+                          <span class="lucide-arrow-down size-3" />
                         </button>
                       </div>
                     </td>
                     <td colspan="5" class="px-3 py-1.5">
-                      <div class="flex items-center gap-2 text-[11.5px] text-ink-soft">
-                        <span class="text-faint">{{ layoutIcon(f.fieldtype) }}</span>
-                        <span class="rounded bg-white px-1.5 py-0.5 font-medium ring-1 ring-line">{{ f.fieldtype }}</span>
+                      <div class="flex items-center gap-2 text-[11.5px] text-ink-gray-7">
+                        <span class="text-ink-gray-4">{{ layoutIcon(f.fieldtype) }}</span>
+                        <span class="rounded bg-surface-white px-1.5 py-0.5 font-medium ring-1 ring-outline-gray-2">{{ f.fieldtype }}</span>
                         <span class="font-medium">{{ f.label || f.fieldname }}</span>
-                        <span class="font-mono text-[10.5px] text-faint">{{ f.fieldname }}</span>
+                        <span class="font-mono text-[10.5px] text-ink-gray-4">{{ f.fieldname }}</span>
                       </div>
                     </td>
-                    <td class="px-3 py-1.5 text-[11px] text-faint">
+                    <td class="px-3 py-1.5 text-[11px] text-ink-gray-4">
                       <span v-if="f.fieldtype === 'Section Break' && f.options">{{ f.options }}</span>
                     </td>
                     <td class="px-2 py-1.5">
                       <div class="flex justify-end gap-0.5">
-                        <button class="rounded p-1 text-faint hover:bg-white hover:text-primary" title="Edit" @click="openEdit(idx)">
-                          <AppIcon name="edit" :size="13" />
+                        <button class="rounded p-1 text-ink-gray-4 hover:bg-surface-gray-3 hover:text-ink-blue-7" title="Edit" @click="openEdit(idx)">
+                          <span class="lucide-pencil size-3" />
                         </button>
-                        <button class="rounded p-1 text-faint hover:bg-danger-bg hover:text-danger" title="Delete" @click="removeField(idx)">
-                          <AppIcon name="trash" :size="13" />
+                        <button class="rounded p-1 text-ink-gray-4 hover:bg-surface-red-1 hover:text-ink-red-7" title="Delete" @click="removeField(idx)">
+                          <span class="lucide-trash-2 size-3" />
                         </button>
                       </div>
                     </td>
                   </tr>
 
                   <!-- Data field rows -->
-                  <tr v-else class="group border-b border-line-soft last:border-0 hover:bg-[#f8fafc]">
+                  <tr v-else class="group border-b border-outline-gray-1 last:border-0 hover:bg-surface-gray-1">
                     <td class="px-2 py-1.5">
                       <div class="flex items-center gap-0.5">
-                        <button class="rounded p-0.5 text-faint hover:bg-hover hover:text-ink disabled:opacity-30" :disabled="idx === 0" title="Move up" @click="move(idx, -1)">
-                          <AppIcon name="arrow-up" :size="12" />
+                        <button class="rounded p-0.5 text-ink-gray-4 hover:bg-surface-gray-3 hover:text-ink-gray-9 disabled:opacity-30" :disabled="idx === 0" title="Move up" @click="move(idx, -1)">
+                          <span class="lucide-arrow-up size-3" />
                         </button>
-                        <button class="rounded p-0.5 text-faint hover:bg-hover hover:text-ink disabled:opacity-30" :disabled="idx === dt.fields.length - 1" title="Move down" @click="move(idx, 1)">
-                          <AppIcon name="arrow-down" :size="12" />
+                        <button class="rounded p-0.5 text-ink-gray-4 hover:bg-surface-gray-3 hover:text-ink-gray-9 disabled:opacity-30" :disabled="idx === dt.fields.length - 1" title="Move down" @click="move(idx, 1)">
+                          <span class="lucide-arrow-down size-3" />
                         </button>
                       </div>
                     </td>
                     <td class="px-3 py-1.5">
-                      <span class="font-mono text-[11.5px] text-ink">{{ f.fieldname }}</span>
-                      <span v-if="flag(f.unique)" class="ml-1 rounded bg-warn-bg px-1 text-[9.5px] font-semibold uppercase text-warn">unique</span>
+                      <span class="font-mono text-[11.5px] text-ink-gray-9">{{ f.fieldname }}</span>
+                      <span v-if="flag(f.unique)" class="ml-1 rounded bg-surface-amber-1 px-1 text-[9.5px] font-semibold uppercase text-ink-amber-7">unique</span>
                     </td>
-                    <td class="px-3 py-1.5 text-ink-soft">{{ f.label || '—' }}</td>
+                    <td class="px-3 py-1.5 text-ink-gray-7">{{ f.label || '—' }}</td>
                     <td class="px-3 py-1.5">
                       <span :class="['rounded px-1.5 py-0.5 text-[11px] font-medium', fieldTypeClass(f.fieldtype)]">{{ f.fieldtype }}</span>
                     </td>
                     <td class="px-2 py-1.5 text-center">
-                      <span v-if="flag(f.reqd)" class="text-danger">●</span>
-                      <span v-else class="text-line">–</span>
+                      <span v-if="flag(f.reqd)" class="text-ink-red-7">●</span>
+                      <span v-else class="text-ink-gray-3">–</span>
                     </td>
                     <td class="px-2 py-1.5 text-center">
-                      <span v-if="flag(f.in_list_view)" class="text-ok">✓</span>
-                      <span v-else class="text-line">–</span>
+                      <span v-if="flag(f.in_list_view)" class="text-ink-green-7">✓</span>
+                      <span v-else class="text-ink-gray-3">–</span>
                     </td>
-                    <td class="max-w-[220px] truncate px-3 py-1.5 font-mono text-[11px] text-muted" :title="f.options">
+                    <td class="max-w-[220px] truncate px-3 py-1.5 font-mono text-[11px] text-ink-gray-5" :title="f.options">
                       {{ f.options || '—' }}
                     </td>
                     <td class="px-2 py-1.5">
                       <div class="flex justify-end gap-0.5">
-                        <button class="rounded p-1 text-faint hover:bg-hover hover:text-primary" title="Edit" @click="openEdit(idx)">
-                          <AppIcon name="edit" :size="13" />
+                        <button class="rounded p-1 text-ink-gray-4 hover:bg-surface-gray-3 hover:text-ink-blue-7" title="Edit" @click="openEdit(idx)">
+                          <span class="lucide-pencil size-3" />
                         </button>
-                        <button class="rounded p-1 text-faint hover:bg-danger-bg hover:text-danger" title="Delete" @click="removeField(idx)">
-                          <AppIcon name="trash" :size="13" />
+                        <button class="rounded p-1 text-ink-gray-4 hover:bg-surface-red-1 hover:text-ink-red-7" title="Delete" @click="removeField(idx)">
+                          <span class="lucide-trash-2 size-3" />
                         </button>
                       </div>
                     </td>
@@ -522,46 +506,46 @@ watch(
         <!-- ================= PERMISSIONS ================= -->
         <section v-show="tab === 'permissions'" class="layout-tab-panel">
           <div class="mb-3">
-            <h2 class="text-[13px] font-semibold text-ink">Permissions</h2>
-            <p class="text-[11.5px] text-muted">Control which roles can read, write, create and submit records of this DocType.</p>
+            <h2 class="text-[13px] font-semibold text-ink-gray-9">Permissions</h2>
+            <p class="text-[11.5px] text-ink-gray-5">Control which roles can read, write, create and submit records of this DocType.</p>
           </div>
           <DocPermGrid v-model="dt.permissions" />
         </section>
 
         <!-- ================= SETTINGS ================= -->
         <section v-show="tab === 'settings'" class="layout-tab-panel max-w-[760px]">
-          <div class="rounded-lg border border-line bg-white">
-            <div class="border-b border-line px-4 py-2.5">
-              <h2 class="text-[13px] font-semibold text-ink">General</h2>
+          <div class="rounded-8 border border-outline-gray-1 bg-surface-white">
+            <div class="border-b border-outline-gray-1 px-4 py-2.5">
+              <h2 class="text-[13px] font-semibold text-ink-gray-9">General</h2>
             </div>
             <div class="grid grid-cols-1 gap-x-6 gap-y-3.5 px-4 py-4 sm:grid-cols-2">
               <div class="sm:col-span-2">
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">DocType Name <span class="text-danger">*</span></label>
+                <label class="mb-1 block text-[12px] font-medium text-ink-gray-7">DocType Name <span class="text-ink-red-7">*</span></label>
                 <input
                   v-model="dt.name"
-                  :class="[INPUT_CLASS, nameError ? 'border-danger' : '', isExisting ? 'bg-[#f7f8f9] text-muted' : '']"
+                  :class="[INPUT_CLASS, nameError ? 'border-outline-red-3' : '', isExisting ? 'bg-surface-gray-2 text-ink-gray-5' : '']"
                   :disabled="isExisting"
                   placeholder="DocType name, e.g. Customer"
                 />
-                <p v-if="nameError" class="mt-1 text-[11px] text-danger">{{ nameError }}</p>
-                <p v-else class="mt-1 text-[11px] text-faint">Written once — the DocType name is its primary key.</p>
+                <p v-if="nameError" class="mt-1 text-[11px] text-ink-red-7">{{ nameError }}</p>
+                <p v-else class="mt-1 text-[11px] text-ink-gray-4">Written once — the DocType name is its primary key.</p>
               </div>
 
               <div>
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Module</label>
+                <label class="mb-1 block text-[12px] font-medium text-ink-gray-7">Module</label>
                 <SelectInput v-model="dt.module" :options="moduleOptions" empty-label="—" />
               </div>
               <div>
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Sort Field</label>
+                <label class="mb-1 block text-[12px] font-medium text-ink-gray-7">Sort Field</label>
                 <input v-model="dt.sort_field" :class="[INPUT_CLASS, 'font-mono text-[12px]']" placeholder="modified" />
               </div>
 
               <div>
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Auto Naming</label>
+                <label class="mb-1 block text-[12px] font-medium text-ink-gray-7">Auto Naming</label>
                 <SelectInput v-model="dt.autoname" :options="autonameOptions" />
               </div>
               <div>
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Naming Series</label>
+                <label class="mb-1 block text-[12px] font-medium text-ink-gray-7">Naming Series</label>
                 <input
                   v-model="dt.naming_series"
                   :class="[INPUT_CLASS, 'font-mono text-[12px]', !namingSeriesEnabled ? 'opacity-60' : '']"
@@ -571,26 +555,26 @@ watch(
               </div>
 
               <div>
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Title Field</label>
+                <label class="mb-1 block text-[12px] font-medium text-ink-gray-7">Title Field</label>
                 <SelectInput v-model="dt.title_field" :options="titleFieldOptions" />
               </div>
               <div>
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Search Fields</label>
+                <label class="mb-1 block text-[12px] font-medium text-ink-gray-7">Search Fields</label>
                 <input v-model="dt.search_fields" :class="[INPUT_CLASS, 'font-mono text-[12px]']" placeholder="e.g. customer_name" />
               </div>
 
               <div>
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Sort Order</label>
+                <label class="mb-1 block text-[12px] font-medium text-ink-gray-7">Sort Order</label>
                 <SelectInput v-model="dt.sort_order" :options="sortOrderOptions" />
               </div>
               <div class="sm:col-span-2">
-                <label class="mb-1 block text-[12px] font-medium text-ink-soft">Description</label>
+                <label class="mb-1 block text-[12px] font-medium text-ink-gray-7">Description</label>
                 <textarea v-model="dt.description as string" :class="[TEXTAREA_CLASS, 'min-h-[56px]']" placeholder="Shown at the top of the record list" />
               </div>
             </div>
 
-            <div class="border-t border-line px-4 py-4">
-              <h3 class="mb-3 text-[12px] font-semibold text-ink">Behaviour</h3>
+            <div class="border-t border-outline-gray-1 px-4 py-4">
+              <h3 class="mb-3 text-[12px] font-semibold text-ink-gray-9">Behaviour</h3>
               <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <CheckBox v-model="dt.allow_rename" label="Allow Rename" />
                 <CheckBox v-model="dt.track_changes" label="Track Changes" />
@@ -598,18 +582,15 @@ watch(
                 <CheckBox v-model="dt.istable" label="Is Child Table (istable)" />
                 <CheckBox v-model="dt.issingle" label="Is Single (issingle)" />
               </div>
-              <p class="mt-2.5 text-[11px] text-faint">
+              <p class="mt-2.5 text-[11px] text-ink-gray-4">
                 Submittable DocTypes go Draft → Submitted → Cancelled. Child tables are embedded inside a parent DocType via a Table field.
               </p>
             </div>
           </div>
 
           <div v-if="isExisting" class="mt-4 flex items-center justify-end gap-2">
-            <AppButton variant="danger" :loading="deleting" @click="removeDocTypeAction">
-              <template #icon><AppIcon name="trash" :size="14" /></template>
-              Delete DocType
-            </AppButton>
-            <AppButton variant="primary" :loading="saving" @click="save">Save</AppButton>
+            <Button theme="red" variant="subtle" size="sm" icon-left="lucide-trash-2" label="Delete DocType" :loading="deleting" @click="removeDocTypeAction" />
+            <Button theme="gray" variant="solid" size="sm" label="Save" :loading="saving" @click="save" />
           </div>
         </section>
       </template>

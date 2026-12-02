@@ -1,0 +1,45 @@
+// Two inline composers on a shared editing core: EmailComposer (header rows,
+// quoted reply) and CommentComposer (@-mentions). Both emit a payload on
+// submit — the host runs the send. For a floating reply window, wrap either
+// in frappe-ui's FloatingWindow.
+export { default as EmailComposer } from "./EmailComposer/EmailComposer.vue";
+export { default as CommentComposer } from "./CommentComposer/CommentComposer.vue";
+// A record's email writer, floated by `EmailComposerHost` (mount it once); `openEmailAway`
+// opens it on any record, such as a list row's, and each record keeps its own draft.
+export { default as EmailComposerHost } from "./RecordEmail/EmailComposerHost.vue";
+export {
+  addRecipients,
+  closeEmail,
+  emailWriterState,
+  openEmail,
+  openEmailAway,
+} from "./RecordEmail/emailStore";
+export { replyDraft } from "./RecordEmail/emailReply";
+export type { EmailDraft } from "./RecordEmail/emailDraft";
+export type {
+  EmailComposerHostOptions,
+  EmailSent,
+  EmailWriterUser,
+} from "./RecordEmail/hostOptions";
+export {
+  ClearFormatting,
+  compactToolbar,
+  fullToolbar,
+  ListGroup,
+  menuButton,
+} from "./toolbar";
+export type {
+  CommentComposerEmits,
+  CommentComposerProps,
+  CommentComposerSlots,
+  CommentPayload,
+  EmailComposerEmits,
+  EmailComposerProps,
+  EmailComposerSlots,
+  EmailPayload,
+  MentionOption,
+  Recipient,
+  RecipientSearch,
+  UploadedFile,
+  UploadFunction,
+} from "./types";

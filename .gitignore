@@ -26,3 +26,9 @@
 .vscode/
 .idea/
 .DS_Store
+
+# Vendored Frappe Desk: dependencies and runtime site data
+desk/**/node_modules
+desk/sites/apps.txt
+mail-outbox/
+desk/sites/assets/frappe/dist/**/*.map

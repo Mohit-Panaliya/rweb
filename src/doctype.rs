@@ -237,7 +237,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DocField {
     #[serde(default)]
     pub fieldname: String,
@@ -267,87 +267,122 @@ pub struct DocField {
     pub description: String,
     #[serde(default)]
     pub placeholder: String,
-        #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub reqd: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub unique: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub read_only: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub hidden: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub in_list_view: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub in_standard_filter: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub in_global_search: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub allow_on_submit: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub no_copy: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub set_only_once: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub non_negative: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub allow_in_quick_entry: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub ignore_user_permissions: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub search_index: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub is_virtual: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub bold: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub collapsible: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub in_preview: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub ignore_xss_filter: bool,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Json>,
-}
-
-impl Default for DocField {
-    fn default() -> Self {
-        Self {
-            fieldname: String::new(),
-            fieldtype: FieldType::default(),
-            label: String::new(),
-            options: String::new(),
-            default: None,
-            permlevel: 0,
-            length: 0,
-            precision: 0,
-            columns: 0,
-            depends_on: String::new(),
-            mandatory_depends_on: String::new(),
-            fetch_from: String::new(),
-            description: String::new(),
-            placeholder: String::new(),
-            reqd: false,
-            unique: false,
-            read_only: false,
-            hidden: false,
-            in_list_view: false,
-            in_standard_filter: false,
-            in_global_search: false,
-            allow_on_submit: false,
-            no_copy: false,
-            set_only_once: false,
-            non_negative: false,
-            allow_in_quick_entry: false,
-            ignore_user_permissions: false,
-            search_index: false,
-            is_virtual: false,
-            bold: false,
-            collapsible: false,
-            in_preview: false,
-            ignore_xss_filter: false,
-            extra: BTreeMap::new(),
-        }
-    }
 }
 
 impl DocField {
@@ -377,69 +412,104 @@ impl DocField {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DocPerm {
     #[serde(default)]
     pub role: String,
     #[serde(default)]
     pub permlevel: i32,
-        #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub read: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub write: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub create: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub delete: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub submit: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub cancel: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub amend: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub report: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub export: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub import: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub print: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub email: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub share: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub select: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub if_owner: bool,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Json>,
-}
-
-impl Default for DocPerm {
-    fn default() -> Self {
-        Self {
-            role: String::new(),
-            permlevel: 0,
-            read: false,
-            write: false,
-            create: false,
-            delete: false,
-            submit: false,
-            cancel: false,
-            amend: false,
-            report: false,
-            export: false,
-            import: false,
-            print: false,
-            email: false,
-            share: false,
-            select: false,
-            if_owner: false,
-            extra: BTreeMap::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -472,49 +542,137 @@ pub struct DocType {
     pub permissions: Vec<DocPerm>,
     #[serde(default)]
     pub field_order: Vec<String>,
-        #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub custom: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub istable: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub issingle: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub is_submittable: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub is_tree: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub is_virtual: bool,
-    #[serde(default = "default_true", deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default = "default_true",
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub allow_rename: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub allow_import: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub allow_copy: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub track_changes: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub track_seen: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub track_views: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub editable_grid: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub quick_entry: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub show_title_field_in_link: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub show_name_in_global_search: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub is_calendar_and_gantt: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub read_only_onload: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub allow_auto_repeat: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub allow_events_in_timeline: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub allow_guest_to_view: bool,
-    #[serde(default, deserialize_with = "flex_bool::de", serialize_with = "flex_bool::ser")]
+    #[serde(
+        default,
+        deserialize_with = "flex_bool::de",
+        serialize_with = "flex_bool::ser"
+    )]
     pub in_create: bool,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Json>,
@@ -618,11 +776,12 @@ impl DocType {
             if fname.len() > 64 {
                 return Err(format!("Fieldname '{fname}' is too long"));
             }
-            if !fname
-                .chars()
-                .enumerate()
-                .all(|(i, c)| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || (i == 0 && c.is_ascii_lowercase()))
-            {
+            if !fname.chars().enumerate().all(|(i, c)| {
+                c.is_ascii_lowercase()
+                    || c.is_ascii_digit()
+                    || c == '_'
+                    || (i == 0 && c.is_ascii_lowercase())
+            }) {
                 return Err(format!(
                     "Fieldname '{fname}' must be lowercase letters, digits and underscores"
                 ));
@@ -695,7 +854,10 @@ impl DocType {
             );
         }
         for field in self.data_fields() {
-            out.push((field.fieldname.clone(), field.fieldtype.sql_type().to_string()));
+            out.push((
+                field.fieldname.clone(),
+                field.fieldtype.sql_type().to_string(),
+            ));
         }
         if self.is_submittable && self.field("amended_from").is_none() {
             out.push(("amended_from".to_string(), "TEXT".to_string()));
@@ -729,10 +891,7 @@ impl DocType {
                     table,
                     quote_ident(&field.fieldname)
                 ));
-            } else if field.fieldtype.is_link()
-                || field.search_index
-                || field.in_standard_filter
-            {
+            } else if field.fieldtype.is_link() || field.search_index || field.in_standard_filter {
                 out.push(format!(
                     "CREATE INDEX IF NOT EXISTS {} ON {} ({})",
                     index,
@@ -764,39 +923,43 @@ impl DocType {
         out
     }
 
-    /// Create the table if needed, add missing columns, and create indexes.
-    /// Existing columns are never dropped, matching Frappe's additive sync.
-    pub async fn ensure_table(&self, db: &TursoConnection) -> Result<(), EngineError> {
+    /// Create the table if needed, add missing columns, create indexes, and
+    /// record any SQL type change for an online background backfill.
+    /// Existing columns are never dropped or rebuilt, matching Frappe's
+    /// additive sync while keeping the table readable the whole time.
+    pub async fn ensure_table(
+        &self,
+        db: &crate::turso_db::TursoDb,
+    ) -> Result<Vec<crate::schema_migrations::ColumnTypeChange>, EngineError> {
         if self.issingle {
-            return Ok(());
+            return Ok(Vec::new());
         }
 
-        db.execute_unprepared(&self.create_table_sql())
+        let conn = db.connection();
+        conn.execute_unprepared(&self.create_table_sql())
             .await
             .map_err(EngineError::from)?;
 
-        let mut existing: Vec<String> = Vec::new();
-        let rows = db
+        let mut declared: HashMap<String, String> = HashMap::new();
+        let rows = conn
             .query_all_raw(Statement::from_string(
                 DbBackend::Sqlite,
-                format!(
-                    "PRAGMA table_info({})",
-                    quote_ident(&self.table())
-                ),
+                format!("PRAGMA table_info({})", quote_ident(&self.table())),
             ))
             .await
             .map_err(EngineError::from)?;
         for row in rows {
             if let Ok(name) = row.try_get::<String>("", "name") {
-                existing.push(name);
+                let ty = row.try_get::<String>("", "type").unwrap_or_default();
+                declared.insert(name, ty.trim().to_ascii_uppercase());
             }
         }
 
         for (name, ty) in self.column_pairs() {
-            if existing.iter().any(|c| c == &name) {
+            if declared.contains_key(&name) {
                 continue;
             }
-            db.execute_unprepared(&format!(
+            conn.execute_unprepared(&format!(
                 "ALTER TABLE {} ADD COLUMN {} {}",
                 quote_ident(&self.table()),
                 quote_ident(&name),
@@ -804,15 +967,23 @@ impl DocType {
             ))
             .await
             .map_err(EngineError::from)?;
+            declared.insert(name.clone(), ty.trim().to_ascii_uppercase());
         }
 
         for statement in self.index_statements() {
-            db.execute_unprepared(&statement)
+            conn.execute_unprepared(&statement)
                 .await
                 .map_err(EngineError::from)?;
         }
 
-        Ok(())
+        crate::schema_migrations::sync_types(
+            db,
+            &self.name,
+            &self.table(),
+            &self.column_pairs(),
+            &declared,
+        )
+        .await
     }
 
     /// Persist metadata (the physical table is created by `ensure_table`).
@@ -877,10 +1048,7 @@ impl DocTypeRegistry {
     }
 
     pub fn insert(&self, dt: DocType) {
-        self.types
-            .write()
-            .unwrap()
-            .insert(dt.name.clone(), dt);
+        self.types.write().unwrap().insert(dt.name.clone(), dt);
     }
 
     pub fn get(&self, name: &str) -> Option<DocType> {
@@ -1025,7 +1193,23 @@ pub fn seed_doctypes() -> Vec<DocType> {
     todo.fields[3].in_list_view = true;
     let mut all_todo = full_perm("All");
     all_todo.if_owner = true;
-    todo.permissions = vec![full_perm("System Manager"), all_todo];
+    todo.permissions = vec![full_perm("System Manager"), all_todo, read_perm("All")];
+
+    let mut tag_link = DocType::new("Tag Link", "Core");
+    tag_link.autoname = "format:TL-{#####}".into();
+    tag_link.allow_rename = false;
+    tag_link.fields = vec![
+        field("tag", "Data", "Tag"),
+        field("document_type", "Data", "Document Type"),
+        field("document_name", "Data", "Document Name"),
+    ];
+    tag_link.fields[0].reqd = true;
+    tag_link.fields[0].in_list_view = true;
+    tag_link.fields[1].reqd = true;
+    tag_link.fields[1].in_list_view = true;
+    tag_link.fields[2].reqd = true;
+    tag_link.fields[2].in_list_view = true;
+    tag_link.permissions = vec![full_perm("All"), full_perm("System Manager")];
 
     let mut invoice_item = DocType::new("Sales Invoice Item", "Accounts");
     invoice_item.istable = true;
@@ -1072,5 +1256,440 @@ pub fn seed_doctypes() -> Vec<DocType> {
     invoice.fields[5].options = "Sales Invoice Item".into();
     invoice.permissions = vec![full_perm("System Manager"), full_perm("All")];
 
-    vec![customer, item, todo, invoice_item, invoice]
+    let mut role = DocType::new("Role", "Core");
+    role.autoname = "field:role_name".into();
+    role.fields = vec![
+        field("role_name", "Data", "Role Name"),
+        field("desk_access", "Check", "Desk Access"),
+    ];
+    role.fields[0].reqd = true;
+    role.fields[0].unique = true;
+    role.fields[0].in_list_view = true;
+    role.fields[1].default = Some(json!(1));
+    role.permissions = vec![full_perm("System Manager"), read_perm("All")];
+
+    let mut has_role = DocType::new("Has Role", "Core");
+    has_role.istable = true;
+    has_role.fields = vec![
+        field("role", "Link", "Role"),
+        field("role_profile", "Data", "Role Profile"),
+    ];
+    has_role.fields[0].options = "Role".into();
+    has_role.fields[0].reqd = true;
+    has_role.fields[0].in_list_view = true;
+    has_role.permissions = vec![full_perm("System Manager")];
+
+    let mut role_profile = DocType::new("Role Profile", "Core");
+    role_profile.autoname = "field:role_profile".into();
+    role_profile.fields = vec![
+        field("role_profile", "Data", "Role Profile"),
+        field("roles", "Table", "Roles"),
+    ];
+    role_profile.fields[0].reqd = true;
+    role_profile.fields[0].unique = true;
+    role_profile.fields[0].in_list_view = true;
+    role_profile.fields[1].options = "Has Role".into();
+    role_profile.permissions = vec![full_perm("System Manager")];
+
+    let mut user = DocType::new("User", "Core");
+    user.autoname = "field:email".into();
+    user.allow_rename = false;
+    user.title_field = "full_name".into();
+    user.search_fields = "email,first_name,last_name,full_name".into();
+    user.fields = vec![
+        field("email", "Data", "Email"),
+        field("first_name", "Data", "First Name"),
+        field("last_name", "Data", "Last Name"),
+        field("full_name", "Data", "Full Name"),
+        field("enabled", "Check", "Enabled"),
+        field("user_type", "Select", "User Type"),
+        field("role_profile", "Link", "Role Profile"),
+        field("roles", "Table", "Roles"),
+    ];
+    user.fields[0].reqd = true;
+    user.fields[0].unique = true;
+    user.fields[0].in_list_view = true;
+    user.fields[1].in_list_view = true;
+    user.fields[3].read_only = true;
+    user.fields[3].in_list_view = true;
+    user.fields[4].default = Some(json!(1));
+    user.fields[4].in_list_view = true;
+    user.fields[5].options = "System User\nWebsite User".into();
+    user.fields[5].default = Some(json!("System User"));
+    user.fields[5].in_list_view = true;
+    user.fields[6].options = "Role Profile".into();
+    user.fields[7].options = "Has Role".into();
+    let mut self_read = read_perm("All");
+    self_read.if_owner = true;
+    user.permissions = vec![full_perm("System Manager"), self_read];
+
+    let mut file = DocType::new("File", "Core");
+    file.naming_series = "FILE-.#####".into();
+    file.allow_rename = false;
+    file.fields = vec![
+        field("file_name", "Data", "File Name"),
+        field("file_url", "Data", "File URL"),
+        field("file_size", "Int", "File Size"),
+        field("is_private", "Check", "Is Private"),
+        field("file_type", "Data", "File Type"),
+        field("attached_to_doctype", "Data", "Attached To DocType"),
+        field("attached_to_name", "Data", "Attached To Name"),
+    ];
+    file.fields[0].reqd = true;
+    file.fields[0].in_list_view = true;
+    file.fields[1].in_list_view = true;
+    file.fields[1].read_only = true;
+    file.fields[2].in_list_view = true;
+    file.fields[3].default = Some(json!(0));
+    file.fields[3].in_list_view = true;
+    file.fields[4].in_list_view = true;
+    let mut all_file = full_perm("All");
+    all_file.if_owner = true;
+    file.permissions = vec![full_perm("System Manager"), all_file];
+
+    let mut server_script = DocType::new("Server Script", "Core");
+    server_script.autoname = "format:SCR-{#####}".into();
+    server_script.allow_rename = false;
+    server_script.fields = vec![
+        field("script_type", "Select", "Script Type"),
+        field("reference_doctype", "Data", "Reference DocType"),
+        field("doctype_event", "Select", "DocType Event"),
+        field("method_name", "Data", "Method Name"),
+        field("script", "Code", "Script"),
+        field("disabled", "Check", "Disabled"),
+    ];
+    server_script.fields[0].options = "DocType Event\nAPI".into();
+    server_script.fields[0].default = Some(json!("DocType Event"));
+    server_script.fields[0].reqd = true;
+    server_script.fields[0].in_list_view = true;
+    server_script.fields[1].in_list_view = true;
+    server_script.fields[2].options = "before_insert\nafter_insert\nbefore_save\non_update\nbefore_submit\non_submit\nbefore_cancel\non_cancel\non_trash".into();
+    server_script.fields[2].in_list_view = true;
+    server_script.fields[3].in_list_view = true;
+    server_script.fields[4].reqd = true;
+    server_script.fields[5].default = Some(json!(0));
+    server_script.fields[5].in_list_view = true;
+    server_script.permissions = vec![read_perm("All"), full_perm("System Manager")];
+
+    let mut comment = DocType::new("Comment", "Core");
+    comment.autoname = "format:CMT-{#####}".into();
+    comment.allow_rename = false;
+    comment.fields = vec![
+        field("comment_type", "Select", "Comment Type"),
+        field("comment_email", "Data", "Comment Email"),
+        field("comment_by", "Data", "Comment By"),
+        field("content", "Text", "Content"),
+        field("reference_doctype", "Data", "Reference DocType"),
+        field("reference_name", "Data", "Reference Name"),
+        field("subject", "Data", "Subject"),
+    ];
+    comment.fields[0].options = "Comment\nInfo\nLike\nEdit\nShared\nAssignment".into();
+    comment.fields[0].default = Some(json!("Comment"));
+    comment.fields[0].in_list_view = true;
+    comment.fields[1].read_only = true;
+    comment.fields[2].read_only = true;
+    comment.fields[3].reqd = true;
+    comment.fields[3].in_list_view = true;
+    comment.fields[4].reqd = true;
+    comment.fields[4].in_list_view = true;
+    comment.fields[5].reqd = true;
+    comment.fields[5].in_list_view = true;
+    let mut all_comment = read_perm("All");
+    all_comment.create = true;
+    all_comment.write = true;
+    all_comment.if_owner = true;
+    comment.permissions = vec![all_comment, full_perm("System Manager")];
+
+    let mut workflow_state = DocType::new("Workflow State", "Core");
+    workflow_state.autoname = "field:workflow_state_name".into();
+    workflow_state.fields = vec![field("workflow_state_name", "Data", "Workflow State Name")];
+    workflow_state.fields[0].reqd = true;
+    workflow_state.fields[0].unique = true;
+    workflow_state.fields[0].in_list_view = true;
+    workflow_state.permissions = vec![read_perm("All"), full_perm("System Manager")];
+
+    let mut workflow_action = DocType::new("Workflow Action Master", "Core");
+    workflow_action.autoname = "field:workflow_action_name".into();
+    workflow_action.fields = vec![field(
+        "workflow_action_name",
+        "Data",
+        "Workflow Action Name",
+    )];
+    workflow_action.fields[0].reqd = true;
+    workflow_action.fields[0].unique = true;
+    workflow_action.fields[0].in_list_view = true;
+    workflow_action.permissions = vec![read_perm("All"), full_perm("System Manager")];
+
+    let mut workflow_doc_state = DocType::new("Workflow Document State", "Core");
+    workflow_doc_state.istable = true;
+    workflow_doc_state.fields = vec![
+        field("state", "Link", "State"),
+        field("doc_status", "Int", "Doc Status"),
+        field("allow_edit", "Link", "Allow Edit"),
+    ];
+    workflow_doc_state.fields[0].options = "Workflow State".into();
+    workflow_doc_state.fields[0].reqd = true;
+    workflow_doc_state.fields[0].in_list_view = true;
+    workflow_doc_state.fields[1].default = Some(json!(0));
+    workflow_doc_state.fields[1].in_list_view = true;
+    workflow_doc_state.fields[2].options = "Role".into();
+    workflow_doc_state.permissions = vec![full_perm("System Manager")];
+
+    let mut workflow_transition = DocType::new("Workflow Transition", "Core");
+    workflow_transition.istable = true;
+    workflow_transition.fields = vec![
+        field("state", "Link", "State"),
+        field("action", "Link", "Action"),
+        field("next_state", "Link", "Next State"),
+        field("allowed", "Link", "Allowed Role"),
+    ];
+    workflow_transition.fields[0].options = "Workflow State".into();
+    workflow_transition.fields[0].reqd = true;
+    workflow_transition.fields[0].in_list_view = true;
+    workflow_transition.fields[1].options = "Workflow Action Master".into();
+    workflow_transition.fields[1].reqd = true;
+    workflow_transition.fields[1].in_list_view = true;
+    workflow_transition.fields[2].options = "Workflow State".into();
+    workflow_transition.fields[2].reqd = true;
+    workflow_transition.fields[2].in_list_view = true;
+    workflow_transition.fields[3].options = "Role".into();
+    workflow_transition.fields[3].in_list_view = true;
+    workflow_transition.permissions = vec![full_perm("System Manager")];
+
+    let mut workflow = DocType::new("Workflow", "Core");
+    workflow.autoname = "field:workflow_name".into();
+    workflow.fields = vec![
+        field("workflow_name", "Data", "Workflow Name"),
+        field("document_type", "Link", "Document Type"),
+        field("is_active", "Check", "Is Active"),
+        field("workflow_state_field", "Data", "Workflow State Field"),
+        field("states", "Table", "States"),
+        field("transitions", "Table", "Transitions"),
+    ];
+    workflow.fields[0].reqd = true;
+    workflow.fields[0].unique = true;
+    workflow.fields[0].in_list_view = true;
+    workflow.fields[1].options = "DocType".into();
+    workflow.fields[1].reqd = true;
+    workflow.fields[1].in_list_view = true;
+    workflow.fields[2].default = Some(json!(1));
+    workflow.fields[2].in_list_view = true;
+    workflow.fields[3].default = Some(json!("workflow_state"));
+    workflow.fields[4].options = "Workflow Document State".into();
+    workflow.fields[5].options = "Workflow Transition".into();
+    workflow.permissions = vec![read_perm("All"), full_perm("System Manager")];
+
+    let mut scheduled_job = DocType::new("Scheduled Job Type", "Core");
+    scheduled_job.autoname = "field:method".into();
+    scheduled_job.fields = vec![
+        field("method", "Data", "Method"),
+        field("cron_format", "Data", "Cron Format"),
+        field("stopped", "Check", "Stopped"),
+        field("last_execution", "Datetime", "Last Execution"),
+        field("next_execution", "Datetime", "Next Execution"),
+    ];
+    scheduled_job.fields[0].reqd = true;
+    scheduled_job.fields[0].unique = true;
+    scheduled_job.fields[0].in_list_view = true;
+    scheduled_job.fields[1].reqd = true;
+    scheduled_job.fields[1].default = Some(json!("*/5 * * * *"));
+    scheduled_job.fields[1].in_list_view = true;
+    scheduled_job.fields[2].default = Some(json!(0));
+    scheduled_job.fields[2].in_list_view = true;
+    scheduled_job.fields[4].in_list_view = true;
+    scheduled_job.permissions = vec![read_perm("System Manager"), full_perm("System Manager")];
+
+    let mut scheduled_job_log = DocType::new("Scheduled Job Log", "Core");
+    scheduled_job_log.autoname = "format:SJL-{#####}".into();
+    scheduled_job_log.fields = vec![
+        field("scheduled_job_type", "Link", "Scheduled Job Type"),
+        field("status", "Data", "Status"),
+        field("details", "Long Text", "Details"),
+    ];
+    scheduled_job_log.fields[0].options = "Scheduled Job Type".into();
+    scheduled_job_log.fields[0].reqd = true;
+    scheduled_job_log.fields[0].in_list_view = true;
+    scheduled_job_log.fields[1].reqd = true;
+    scheduled_job_log.fields[1].in_list_view = true;
+    scheduled_job_log.permissions = vec![read_perm("System Manager"), full_perm("System Manager")];
+
+    let mut rq_job = DocType::new("RQ Job", "Core");
+    rq_job.autoname = "format:RQJ-{#####}".into();
+    rq_job.fields = vec![
+        field("method", "Data", "Method"),
+        field("args", "Long Text", "Args"),
+        field("status", "Data", "Status"),
+        field("retry_count", "Int", "Retry Count"),
+        field("max_retries", "Int", "Max Retries"),
+        field("next_run", "Datetime", "Next Run"),
+        field("last_error", "Long Text", "Last Error"),
+        field("result", "Long Text", "Result"),
+    ];
+    rq_job.fields[0].reqd = true;
+    rq_job.fields[0].in_list_view = true;
+    rq_job.fields[2].default = Some(json!("queued"));
+    rq_job.fields[2].in_list_view = true;
+    rq_job.fields[3].default = Some(json!(0));
+    rq_job.fields[4].default = Some(json!(3));
+    rq_job.fields[5].in_list_view = true;
+    rq_job.permissions = vec![read_perm("System Manager"), full_perm("System Manager")];
+
+    let mut email_queue = DocType::new("Email Queue", "Core");
+    email_queue.autoname = "format:EQ-{#####}".into();
+    email_queue.fields = vec![
+        field("recipients", "Text", "Recipients"),
+        field("subject", "Data", "Subject"),
+        field("message", "Text", "Message"),
+        field("status", "Data", "Status"),
+        field("retry_count", "Int", "Retry Count"),
+        field("send_after", "Datetime", "Send After"),
+        field("sent_at", "Datetime", "Sent At"),
+        field("error", "Long Text", "Error"),
+        field("reference_doctype", "Data", "Reference DocType"),
+        field("reference_name", "Data", "Reference Name"),
+    ];
+    email_queue.fields[0].reqd = true;
+    email_queue.fields[0].in_list_view = true;
+    email_queue.fields[1].reqd = true;
+    email_queue.fields[1].in_list_view = true;
+    email_queue.fields[3].default = Some(json!("Not Sent"));
+    email_queue.fields[3].in_list_view = true;
+    email_queue.fields[4].default = Some(json!(0));
+    email_queue.fields[5].in_list_view = true;
+    email_queue.permissions = vec![read_perm("System Manager"), full_perm("System Manager")];
+
+    let mut activity_log = DocType::new("Activity Log", "Core");
+    activity_log.autoname = "format:AL-{#####}".into();
+    activity_log.allow_rename = false;
+    activity_log.fields = vec![
+        field("user", "Link", "User"),
+        field("action", "Data", "Action"),
+        field("reference_doctype", "Data", "Reference DocType"),
+        field("reference_name", "Data", "Reference Name"),
+        field("ip_address", "Data", "IP Address"),
+    ];
+    activity_log.fields[0].options = "User".into();
+    activity_log.fields[0].in_list_view = true;
+    activity_log.fields[1].in_list_view = true;
+    activity_log.fields[2].in_list_view = true;
+    activity_log.fields[3].in_list_view = true;
+    activity_log.permissions = vec![read_perm("System Manager"), full_perm("System Manager")];
+
+    let mut access_log = DocType::new("Access Log", "Core");
+    access_log.autoname = "format:AC-{#####}".into();
+    access_log.allow_rename = false;
+    access_log.fields = vec![
+        field("user", "Link", "User"),
+        field("login_status", "Data", "Login Status"),
+        field("ip_address", "Data", "IP Address"),
+        field("platform", "Data", "Platform"),
+    ];
+    access_log.fields[0].options = "User".into();
+    access_log.fields[0].in_list_view = true;
+    access_log.fields[1].in_list_view = true;
+    access_log.fields[2].in_list_view = true;
+    access_log.permissions = vec![read_perm("System Manager"), full_perm("System Manager")];
+
+    let mut error_log = DocType::new("Error Log", "Core");
+    error_log.autoname = "format:EL-{#####}".into();
+    error_log.allow_rename = false;
+    error_log.fields = vec![
+        field("method", "Data", "Method"),
+        field("error", "Long Text", "Error"),
+        field("traceback", "Long Text", "Traceback"),
+        field("user", "Data", "User"),
+    ];
+    error_log.fields[0].in_list_view = true;
+    error_log.fields[1].in_list_view = true;
+    error_log.fields[2].reqd = false;
+    error_log.permissions = vec![read_perm("System Manager"), full_perm("System Manager")];
+
+    let mut report = DocType::new("Report", "Core");
+    report.autoname = "field:report_name".into();
+    report.fields = vec![
+        field("report_name", "Data", "Report Name"),
+        field("ref_doctype", "Link", "Reference DocType"),
+        field("report_type", "Data", "Report Type"),
+        field("query", "Text", "Query"),
+        field("disabled", "Check", "Disabled"),
+    ];
+    report.fields[0].reqd = true;
+    report.fields[0].unique = true;
+    report.fields[0].in_list_view = true;
+    report.fields[1].options = "DocType".into();
+    report.fields[1].in_list_view = true;
+    report.fields[2].default = Some(json!("Query Report"));
+    report.fields[2].in_list_view = true;
+    report.fields[3].reqd = true;
+    report.fields[4].default = Some(json!(0));
+    report.permissions = vec![read_perm("All"), full_perm("System Manager")];
+
+    let mut print_format = DocType::new("Print Format", "Core");
+    print_format.autoname = "field:format_name".into();
+    print_format.fields = vec![
+        field("format_name", "Data", "Name"),
+        field("doc_type", "Link", "DocType"),
+        field("template", "Text", "Typst Template"),
+        field("disabled", "Check", "Disabled"),
+    ];
+    print_format.fields[0].reqd = true;
+    print_format.fields[0].unique = true;
+    print_format.fields[0].in_list_view = true;
+    print_format.fields[1].options = "DocType".into();
+    print_format.fields[1].in_list_view = true;
+    print_format.fields[2].reqd = true;
+    print_format.fields[3].default = Some(json!(0));
+    print_format.fields[3].in_list_view = true;
+    print_format.permissions = vec![read_perm("All"), full_perm("System Manager")];
+
+    let mut list_filter = DocType::new("List Filter", "Core");
+    list_filter.autoname = "format:LF-{#####}".into();
+    list_filter.allow_rename = false;
+    list_filter.fields = vec![
+        field("reference_doctype", "Link", "DocType"),
+        field("user", "Link", "User"),
+        field("filter_name", "Data", "Filter Name"),
+        field("filters", "Text", "Filters"),
+    ];
+    list_filter.fields[0].options = "DocType".into();
+    list_filter.fields[0].reqd = true;
+    list_filter.fields[0].in_list_view = true;
+    list_filter.fields[1].options = "User".into();
+    list_filter.fields[1].reqd = true;
+    list_filter.fields[2].in_list_view = true;
+    list_filter.fields[3].reqd = true;
+    let mut owner_filter_perm = full_perm("All");
+    owner_filter_perm.if_owner = true;
+    list_filter.permissions = vec![full_perm("System Manager"), owner_filter_perm];
+
+    vec![
+        customer,
+        item,
+        todo,
+        invoice_item,
+        invoice,
+        role,
+        has_role,
+        role_profile,
+        user,
+        file,
+        server_script,
+        comment,
+        tag_link,
+        workflow_state,
+        workflow_action,
+        workflow_doc_state,
+        workflow_transition,
+        workflow,
+        scheduled_job,
+        scheduled_job_log,
+        rq_job,
+        email_queue,
+        activity_log,
+        access_log,
+        error_log,
+        report,
+        print_format,
+        list_filter,
+    ]
 }

@@ -8,6 +8,7 @@ set -u
 cd "$(dirname "$0")/.."
 
 PORT="${PORT:-8399}"
+PY=${PYTHON:-$(command -v python3 || command -v python)}
 BASE="http://localhost:${PORT}"
 BIN="${RWEB_BIN:-}"
 if [ -z "$BIN" ]; then
@@ -51,7 +52,7 @@ assert() {
   if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (expected '$2', got '$3')"; fi
 }
 
-json() { python -c "import sys,json;d=json.load(sys.stdin);print(eval(sys.argv[1],{'d':d}))" "$1"; }
+json() { "$PY" -c "import sys,json;d=json.load(sys.stdin);print(eval(sys.argv[1],{'d':d}))" "$1"; }
 
 RWEB_DB="$TURSO_DB" \
 DATABASE_URL="sqlite://$APP_DB?mode=rwc" \

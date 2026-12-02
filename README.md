@@ -40,8 +40,12 @@ RWEB_DB=data/rweb.db ./target/debug/rweb-cli start
 - **Permissions**: roles, `permlevel` field access, `if_owner`; Administrator and
   System Manager bypass.
 - **Change history** in `tabVersion` (who changed what, when).
-- **Embedded Desk** (Vue 3 + Vite + Tailwind 3 + frappe-ui, bundled into the binary) — DocType builder,
-  list, form, login. Served at `/admin`.
+- **Desk UI — Frappe's own.** `desk/` vendors frappe/frappe at a pinned commit
+  (v16 shell/workspace architecture) and builds it with Frappe's esbuild
+  pipeline. `/desk` serves `desk.html` with a v16 `frappe.boot` payload
+  (`workspaces.pages`, `module_sidebars`, `canonical_shell`, `docs`, …) and the
+  REST v2 + `/api/method` endpoints `desk.js`/`db.js`/`form` call. The older
+  frappe-ui SPA remains at `/admin` until it is retired.
 - **Real transactions.** The forked `sea-orm-turso` adapter runs a connection pool
   over MVCC (`PRAGMA journal_mode='mvcc'`, `BEGIN CONCURRENT`), flushes on commit,
   and exposes `is_retryable` for write-conflict retries.
@@ -50,7 +54,7 @@ RWEB_DB=data/rweb.db ./target/debug/rweb-cli start
 ## How it compares
 
 A Frappe bench at minimum runs gunicorn, background workers, a scheduler,
-socket.io, two Redis instances and MariaDB � around 400 MB per Frappe's own
+socket.io, two Redis instances and MariaDB — around 400 MB per Frappe's own
 sizing guidance, before the database. rweb is one process and one file:
 
 | Runtime | Processes | Idle memory | Boot to first response |
@@ -60,13 +64,13 @@ sizing guidance, before the database. rweb is one process and one file:
 | rweb-web (tiny) | 1 | 4.3 MB | < 50 ms |
 | Node 24 plain http (hello world) | 1 | 41 MB | 0.2 s |
 | Express 5 (hello world) | 1 | 47 MB | 1.7 s |
-| Frappe bench (min workers) | 6�7 | ~400 MB + MariaDB | tens of seconds |
+| Frappe bench (min workers) | 6–7 | ~400 MB + MariaDB | tens of seconds |
 
 Measured on this machine with [`scripts/measure.sh`](scripts/measure.sh); full
 method, caveats and sources in [docs/STACK-COMPARISON.md](docs/STACK-COMPARISON.md).
 
-Feature-by-feature coverage versus Frappe � DocType engine, sessions, users,
-cache, jobs, email, files, reports, hooks � with the task that closes each gap
+Feature-by-feature coverage versus Frappe — DocType engine, sessions, users,
+cache, jobs, email, files, reports, hooks — with the task that closes each gap
 lives in [docs/FRAPPE-COMPAT.md](docs/FRAPPE-COMPAT.md).
 
 ## Running
@@ -75,7 +79,8 @@ lives in [docs/FRAPPE-COMPAT.md](docs/FRAPPE-COMPAT.md).
 cargo run                       # default full variant
 # or
 ./target/debug/rweb-cli start
-# Desk: http://localhost:5150/admin
+# Desk (Frappe's own frontend): http://localhost:5150/desk
+# Legacy frappe-ui SPA:           http://localhost:5150/admin
 ```
 
 First boot seeds `admin@example.com` / `admin` (override with
@@ -101,11 +106,11 @@ GET  /magic-link/{token}
 POST /resend-verification-mail {email}
 ```
 
-### Health � `/api/health`
+### Health — `/api/health`
 ```
 GET /api/health
 ```
-No auth. Reports `status`, `version`, `pid`, `uptime_seconds`, `db` (path, bytes, pool size, journal mode, DocType count), `requests` (total and 4xx/5xx errors), and � full variant only � `processes` (tracked/running dev processes).
+No auth. Reports `status`, `version`, `pid`, `uptime_seconds`, `db` (path, bytes, pool size, journal mode, DocType count), `requests` (total and 4xx/5xx errors), and — full variant only — `processes` (tracked/running dev processes).
 
 ### DocType metadata — `/api/doctype`
 ```
@@ -165,10 +170,14 @@ start a command, watch streamed logs, stop the process tree, remove the entry.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `RWEB_DB` | `data/rweb.db` | Turso database file |
-| `RWEB_DB_POOL` | `8` | Turso connection pool size |
+| `RWEB_DB_POOL` | `4` | Turso connection pool size (each connection carries its own page cache) |
+| `RWEB_CACHE_ENTRIES` | `4096` | `frappe.cache` entry cap before LRU-ish eviction |
 | `RWEB_ADMIN_EMAIL` / `RWEB_ADMIN_PASSWORD` | `admin@example.com` / `admin` | Seed admin |
 | `RWEB_WORKDIR` | cwd | Base directory for dev processes |
 | `RWEB_PROCESS_CONTROL` | on | Set `off` to disable the process supervisor |
+| `RWEB_SCHEDULER` | on | Set `off` to disable the cron/queue tick |
+| `RWEB_MAIL_DIR` | — | File outbox for `Email Queue` sends |
+| `RWEB_RATE_LIMIT` / `RWEB_RATE_LIMIT_WINDOW` | off | Requests per sliding window per client |
 | `RWEB_WEB_ROOT` | — | `rweb-web` only: directory to serve |
 | `RWEB_WEB_SPA` | off | `rweb-web` only: SPA fallback to `index.html` |
 | `RWEB_WEB_BINDING` / `PORT` | `0.0.0.0` / `8080` | `rweb-web` only |
@@ -223,11 +232,29 @@ crates/
 ├── sea-orm-turso/       SeaORM adapter for Turso: MVCC, pool, transactions, retry hint
 └── rweb-web/            tiny static site host (tiny_http, std only)
 
-web/                     Vue 3 + TS + Vite + Tailwind 3 + frappe-ui Desk (built into web/dist, embedded)
+desk/                    vendored frappe/frappe frontend (pinned SHA) + esbuild bundles;
+                         sites/assets is served at /assets, desk.html at /desk
+web/                     legacy frappe-ui SPA (built into web/dist, served at /admin)
 migration/               SeaORM migrations (framework DB only)
 config/                  Loco YAML config
 docs/                    Frappe compatibility map, stack comparison
-scripts/                 smoke.sh, measure.sh
+scripts/                 verification harness: parity.py, smoke.sh, cli.sh,
+                         ratelimit.sh, variants.sh, memory.sh, sizes.sh, bench.sh
+```
+
+## Verification
+
+Every run is checked end to end; the harness is plain bash + Python stdlib:
+
+```bash
+python scripts/parity.py    # 296-check Frappe parity sweep (running server on :8455)
+bash scripts/smoke.sh       # boot, auth, /api/method matrix, concurrency
+bash scripts/cli.sh         # db:console/backup/restore/checkpoint, config, logs
+bash scripts/ratelimit.sh   # 429 envelope + Retry-After under RWEB_RATE_LIMIT
+bash scripts/variants.sh    # lite / full / rweb-web all serve the Desk
+bash scripts/memory.sh      # idle/warm RSS budgets
+bash scripts/sizes.sh       # Desk bundle and binary size budgets
+bash scripts/bench.sh       # boot, schema create, insert throughput, list latency
 ```
 
 ## Design decisions
@@ -246,7 +273,8 @@ scripts/                 smoke.sh, measure.sh
 
 ## Known gaps
 
-- Embedded QuickJS for server/client scripts is planned.
+- Embedded QuickJS runs server scripts and hooks, but the `frappe.db.*` /
+  `frappe.model.*` shims and server-side query helpers are still landing.
 - `PRAGMA foreign_keys` and link-field integrity checks are advisory (validation
   at write time, not enforced constraints).
 - Password change / reset mail delivery uses the scaffolded Loco mailers; SMTP

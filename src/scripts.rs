@@ -1,0 +1,323 @@
+//! Server-side JavaScript: user scripts stored as `Server Script` documents are
+//! executed inside an in-process QuickJS sandbox. Two flavours are supported:
+//!
+//! * DocType hooks (`script_type = "DocType Event"`): the script receives the
+//!   `doc` global, may mutate it and throw to veto the operation.
+//! * Whitelisted API methods (`script_type = "API"`): served at
+//!   `/api/method/script.<method_name>`, the script defines `run(args)`.
+//!
+//! Every execution gets a fresh runtime with a memory ceiling, a stack ceiling
+//! and a wall-clock deadline enforced through QuickJS' interrupt handler.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use loco_rs::prelude::*;
+use rquickjs::{Context, Runtime};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use serde_json::{Map, Value as Json};
+
+use crate::doctype::{DocTypeRegistry, Document};
+use crate::error::EngineError;
+use crate::shared;
+use sea_orm_turso::TursoConnection;
+
+const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
+const STACK_LIMIT: usize = 512 * 1024;
+const TIMEOUT: Duration = Duration::from_millis(750);
+
+#[derive(Debug, Clone)]
+pub struct Hook {
+    pub name: String,
+    pub source: String,
+}
+
+#[derive(Debug, Default)]
+pub struct ScriptStore {
+    /// (reference_doctype, event) -> scripts in stable order.
+    hooks: HashMap<(String, String), Vec<Hook>>,
+    /// method_name -> script
+    apis: HashMap<String, Hook>,
+}
+
+fn store(ctx: &AppContext) -> Arc<ScriptStore> {
+    match ctx.shared_store.get::<Arc<ScriptStore>>() {
+        Some(store) => store,
+        None => {
+            let store = Arc::new(ScriptStore::default());
+            ctx.shared_store.insert(store.clone());
+            store
+        }
+    }
+}
+
+fn text(row: &sea_orm::QueryResult, column: &str) -> String {
+    row.try_get::<Option<String>>("", column)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+/// Rebuild the in-memory script index from `tabServer Script`.
+pub async fn reload(ctx: &AppContext) -> Result<()> {
+    let db = shared::turso_db(ctx)?;
+    let rows = db
+        .connection()
+        .query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT \"name\", \"script_type\", \"reference_doctype\", \"doctype_event\", \
+                    \"method_name\", \"script\" FROM \"tabServer Script\" \
+             WHERE COALESCE(\"disabled\", 0) = 0",
+        ))
+        .await
+        .unwrap_or_default();
+
+    let mut next = ScriptStore::default();
+    for row in &rows {
+        let name = text(row, "name");
+        let source = text(row, "script");
+        if source.trim().is_empty() {
+            continue;
+        }
+        let hook = Hook {
+            name: name.clone(),
+            source,
+        };
+        match text(row, "script_type").as_str() {
+            "API" => {
+                let method = text(row, "method_name");
+                if !method.trim().is_empty() {
+                    next.apis.insert(method.trim().to_string(), hook);
+                }
+            }
+            _ => {
+                let doctype = text(row, "reference_doctype");
+                let event = text(row, "doctype_event");
+                if !doctype.is_empty() && !event.is_empty() {
+                    next.hooks.entry((doctype, event)).or_default().push(hook);
+                }
+            }
+        }
+    }
+    ctx.shared_store.insert(Arc::new(next));
+    Ok(())
+}
+
+/// Called after a `Server Script` document is created/updated/deleted.
+pub async fn maybe_reload(ctx: &AppContext, doctype: &str) -> Result<()> {
+    if doctype.eq_ignore_ascii_case("Server Script") {
+        reload(ctx).await?;
+    }
+    Ok(())
+}
+
+const PRELUDE: &str = r#"
+var console = {
+  log: function () {},
+  error: function () {},
+  warn: function () {},
+  info: function () {}
+};
+var frappe = {
+  throw: function (message) {
+    var text = typeof message === "string"
+      ? message
+      : (message && message.message) || JSON.stringify(message);
+    throw new Error(text);
+  },
+  msgprint: function () {},
+  utils: {
+    now: function () {
+      return new Date().toISOString().slice(0, 19).replace("T", " ");
+    }
+  }
+};
+"#;
+
+fn json_literal(value: &Json) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "null".to_string())
+}
+
+/// JSON text rendered as a JS/JSON string literal, ready for `JSON.parse(...)`.
+fn js_json_text(value: &Json) -> String {
+    serde_json::to_string(&json_literal(value)).unwrap_or_else(|_| "\"null\"".to_string())
+}
+
+fn extract_exception(ctx: &rquickjs::Ctx<'_>) -> String {
+    let caught = ctx.catch();
+    if let Some(exception) = caught.as_exception() {
+        if let Some(message) = exception.message() {
+            if !message.is_empty() {
+                return message;
+            }
+        }
+    }
+    if let Some(text) = caught.as_string() {
+        if let Ok(text) = text.to_string() {
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+    "script error".to_string()
+}
+
+/// Run `source` in a sandbox. The program must end with an expression that
+/// evaluates to a JSON string; the parsed value is returned.
+fn execute(source: &str, globals: &[(&str, Json)]) -> Result<Json, String> {
+    let runtime = Runtime::new().map_err(|err| format!("sandbox start: {err}"))?;
+    runtime.set_memory_limit(MEMORY_LIMIT);
+    runtime.set_max_stack_size(STACK_LIMIT);
+    let deadline = Instant::now() + TIMEOUT;
+    runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
+
+    let context = Context::full(&runtime).map_err(|err| format!("sandbox start: {err}"))?;
+    context.with(|ctx| {
+        let mut program = String::with_capacity(PRELUDE.len() + source.len() + 256);
+        program.push_str(PRELUDE);
+        for (name, value) in globals {
+            program.push_str(&format!(
+                "var {} = JSON.parse({});\n",
+                name,
+                js_json_text(value)
+            ));
+        }
+        program.push_str(source);
+        program.push_str("\n;");
+        let out = match ctx.eval::<String, _>(program.as_bytes()) {
+            Ok(out) => out,
+            Err(err) => {
+                let message = extract_exception(&ctx);
+                if message == "script error" {
+                    return Err(format!("{err}"));
+                }
+                return Err(message);
+            }
+        };
+        serde_json::from_str(&out).map_err(|err| format!("script returned invalid JSON: {err}"))
+    })
+}
+
+/// Run a document hook and replace `doc` with whatever the script left behind.
+pub fn before(
+    ctx: &AppContext,
+    doctype: &str,
+    event: &str,
+    doc: &mut Document,
+) -> Result<(), EngineError> {
+    let store = store(ctx);
+    let Some(hooks) = store.hooks.get(&(doctype.to_string(), event.to_string())) else {
+        return Ok(());
+    };
+    let mut value = doc.as_json();
+    for hook in hooks {
+        value = run_doc_hook(hook, value).map_err(|err| {
+            EngineError::Validation(format!(
+                "Server Script '{}' ({} on {}): {}",
+                hook.name, event, doctype, err
+            ))
+        })?;
+    }
+    *doc = Document::from_value(value);
+    Ok(())
+}
+
+fn run_doc_hook(hook: &Hook, value: Json) -> Result<Json, String> {
+    let program = format!(
+        "{source}\nJSON.stringify(doc === undefined ? null : doc)",
+        source = hook.source
+    );
+    let globals = vec![("doc", value)];
+    execute(&program, &globals)
+}
+
+/// Update flow needs the merged document (Frappe hooks see the full doc, not
+/// only the patch), so pull the existing record first when it is readable.
+pub async fn before_update(
+    ctx: &AppContext,
+    db: &TursoConnection,
+    registry: &DocTypeRegistry,
+    doctype: &str,
+    name: &str,
+    patch: &mut Document,
+    user: &crate::permissions::UserContext,
+) -> Result<(), EngineError> {
+    let store = store(ctx);
+    if !store
+        .hooks
+        .contains_key(&(doctype.to_string(), "before_save".to_string()))
+    {
+        return Ok(());
+    }
+    match crate::document_service::get(db, registry, doctype, name, user).await {
+        Ok(existing) => {
+            let mut merged = existing.as_json();
+            if let (Some(target), Json::Object(source)) = (merged.as_object_mut(), patch.as_json())
+            {
+                for (key, value) in source {
+                    target.insert(key, value);
+                }
+            }
+            let mut doc = Document::from_value(merged);
+            before(ctx, doctype, "before_save", &mut doc)?;
+            *patch = doc;
+        }
+        Err(_) => before(ctx, doctype, "before_save", patch)?,
+    }
+    Ok(())
+}
+
+/// Fire-and-forget hook; failures are logged because the write is committed.
+pub fn after(ctx: &AppContext, doctype: &str, event: &str, doc: &Document) {
+    let store = store(ctx);
+    let Some(hooks) = store.hooks.get(&(doctype.to_string(), event.to_string())) else {
+        return;
+    };
+    let value = doc.as_json();
+    for hook in hooks {
+        if let Err(err) = run_doc_hook(hook, value.clone()) {
+            tracing::warn!(
+                script = %hook.name,
+                event,
+                doctype,
+                error = %err,
+                "server script hook failed"
+            );
+        }
+    }
+}
+
+/// Run a whitelisted `script.<name>` method.
+pub fn run_method(ctx: &AppContext, method: &str, args: Json) -> Result<Json, EngineError> {
+    let store = store(ctx);
+    let Some(hook) = store.apis.get(method) else {
+        return Err(EngineError::NotFound(format!(
+            "Unknown server script method '{method}'"
+        )));
+    };
+    let program = format!(
+        "{source}\nJSON.stringify(typeof run === \"function\" ? run(args) : null)",
+        source = hook.source
+    );
+    execute(&program, &[("args", args)])
+        .map_err(|err| EngineError::Validation(format!("Server Script '{}': {}", hook.name, err)))
+}
+
+pub fn has_method(ctx: &AppContext, method: &str) -> bool {
+    store(ctx).apis.contains_key(method)
+}
+
+/// Collects request arguments (query string + JSON body) as a plain object.
+pub fn args_object(params: &HashMap<String, String>, body: Option<&Map<String, Json>>) -> Json {
+    let mut out = Map::new();
+    for (key, value) in params {
+        out.insert(key.clone(), Json::String(value.clone()));
+    }
+    if let Some(body) = body {
+        for (key, value) in body {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    Json::Object(out)
+}

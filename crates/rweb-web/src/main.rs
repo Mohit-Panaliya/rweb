@@ -4,8 +4,7 @@
 //! point `RWEB_WEB_ROOT` at the built site directory and run it.
 
 use std::{
-    env, fs,
-    io,
+    env, fs, io,
     path::{Component, Path, PathBuf},
     process,
     sync::Arc,
@@ -47,7 +46,10 @@ fn main() {
             process::exit(1);
         }
     };
-    eprintln!("rweb-web listening on http://{addr}/ (root: {})", root.display());
+    eprintln!(
+        "rweb-web listening on http://{addr}/ (root: {})",
+        root.display()
+    );
 
     let workers: Vec<_> = (0..4)
         .map(|_| {
@@ -69,13 +71,25 @@ fn main() {
 fn handle(request: tiny_http::Request, root: &Path, spa: bool) {
     let method = request.method().clone();
     if method != Method::Get && method != Method::Head {
-        let _ = respond(request, 405, "text/plain; charset=utf-8", b"Method Not Allowed".to_vec(), None);
+        let _ = respond(
+            request,
+            405,
+            "text/plain; charset=utf-8",
+            b"Method Not Allowed".to_vec(),
+            None,
+        );
         return;
     }
 
     let raw_path = request.url().split(['?', '#']).next().unwrap_or("/");
     let Some(decoded) = percent_decode(raw_path) else {
-        let _ = respond(request, 400, "text/plain; charset=utf-8", b"Bad Request".to_vec(), None);
+        let _ = respond(
+            request,
+            400,
+            "text/plain; charset=utf-8",
+            b"Bad Request".to_vec(),
+            None,
+        );
         return;
     };
 
@@ -171,7 +185,13 @@ fn send_not_found(request: tiny_http::Request, root: &Path, spa: bool) {
     let _ = send_page(request, 404, body, "\"404\"", is_head);
 }
 
-fn send_page(request: tiny_http::Request, status: u16, body: Vec<u8>, etag: &str, head: bool) -> io::Result<()> {
+fn send_page(
+    request: tiny_http::Request,
+    status: u16,
+    body: Vec<u8>,
+    etag: &str,
+    head: bool,
+) -> io::Result<()> {
     const MIME: &str = "text/html; charset=utf-8";
     if head {
         respond_head(request, status, MIME, body.len(), etag, "no-cache")
@@ -189,10 +209,13 @@ fn respond(
 ) -> io::Result<()> {
     let mut response = Response::from_data(body).with_status_code(StatusCode(status));
     response.add_header(Header::from_bytes(&b"Content-Type"[..], mime.as_bytes()).unwrap());
-    response.add_header(Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).unwrap());
+    response
+        .add_header(Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).unwrap());
     if let Some((etag, cache_control)) = cache {
         response.add_header(Header::from_bytes(&b"ETag"[..], etag.as_bytes()).unwrap());
-        response.add_header(Header::from_bytes(&b"Cache-Control"[..], cache_control.as_bytes()).unwrap());
+        response.add_header(
+            Header::from_bytes(&b"Cache-Control"[..], cache_control.as_bytes()).unwrap(),
+        );
     }
     request.respond(response)
 }
@@ -210,7 +233,9 @@ fn respond_head(
         .with_header(Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).unwrap())
         .with_header(Header::from_bytes(&b"ETag"[..], etag.as_bytes()).unwrap())
         .with_header(Header::from_bytes(&b"Cache-Control"[..], cache_control.as_bytes()).unwrap())
-        .with_header(Header::from_bytes(&b"Content-Length"[..], length.to_string().as_bytes()).unwrap());
+        .with_header(
+            Header::from_bytes(&b"Content-Length"[..], length.to_string().as_bytes()).unwrap(),
+        );
     request.respond(response)
 }
 

@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import AppIcon from './AppIcon.vue'
+import {
+  Badge,
+  Dropdown,
+  Sidebar,
+  SidebarCollapseToggle,
+  SidebarHeader,
+  SidebarItem,
+  SidebarSection,
+  TextInput,
+} from 'frappe-ui'
 import { auth, clearToken, setUser, userInitials } from '../auth'
 import { clearStore, store } from '../store'
 import { paths } from '../router'
-import { listDocTypes, ApiError } from '../api'
+import { listDocTypes, logout, globalSearch, ApiError, type GlobalSearchHit } from '../api'
 import { toast } from '../toast'
 
 const route = useRoute()
@@ -27,7 +36,17 @@ async function loadUser() {
     // import here to avoid a circular import at module load
     const { fetchMe } = await import('../api')
     const me = await fetchMe()
-    setUser({ pid: me.pid, name: me.name, email: me.email, roles: me.roles ?? [] })
+    setUser({
+      pid: me.pid,
+      name: me.name,
+      email: me.email,
+      roles: me.roles ?? [],
+      edition: me.edition,
+      features: me.features,
+    })
+    if (route.name === 'dev' && me.features?.dev !== true) {
+      router.replace({ name: 'doctype-list' })
+    }
   } catch (e) {
     if (e instanceof ApiError && (e.status === 401 || e.status === 0)) {
       clearToken()
@@ -38,7 +57,12 @@ async function loadUser() {
   }
 }
 
-function signOut() {
+async function signOut() {
+  try {
+    await logout()
+  } catch {
+    /* the session may already be gone; local sign-out must still proceed */
+  }
   clearToken()
   setUser(null)
   clearStore()
@@ -46,8 +70,25 @@ function signOut() {
   router.replace({ name: 'login' })
 }
 
+const userMenu = computed(() => [
+  {
+    label: auth.user?.email || auth.user?.name || 'Signed in',
+    icon: 'lucide-user',
+    onClick: () => {},
+  },
+  {
+    label: 'Sign out',
+    icon: 'lucide-log-out',
+    onClick: signOut,
+  },
+])
+
 const isDoctypesActive = computed(() => route.path.startsWith('/doctypes'))
+const isReportsActive = computed(() => route.path.startsWith('/reports'))
 const isDevActive = computed(() => route.path.startsWith('/dev'))
+const isSettingsActive = computed(() => route.path.startsWith('/settings'))
+const devEnabled = computed(() => auth.user?.features?.dev === true)
+const editionLabel = computed(() => auth.user?.edition ?? 'web')
 
 /* Global search: filters the loaded doctype list client-side, jumps to list page. */
 const searchResults = computed(() => {
@@ -64,17 +105,38 @@ function flagTable(v: unknown) {
   return v === 1 || v === true || v === '1'
 }
 
+const recordHits = ref<GlobalSearchHit[]>([])
+const searchingRecords = ref(false)
+let recordSeq = 0
+
 let searchTimer: number | undefined
 watch(doctypeQuery, async (q) => {
   showSearchResults.value = true
   window.clearTimeout(searchTimer)
-  if (!q.trim()) return
+  const text = q.trim()
+  if (text.length < 2) {
+    recordHits.value = []
+    searchingRecords.value = false
+    if (!text) return
+  }
   searchTimer = window.setTimeout(async () => {
-    if (store.doctypeList) return
+    if (!store.doctypeList) {
+      try {
+        store.doctypeList = await listDocTypes()
+      } catch {
+        /* ignore — results stay empty */
+      }
+    }
+    if (text.length < 2) return
+    const seq = ++recordSeq
+    searchingRecords.value = true
     try {
-      store.doctypeList = await listDocTypes()
+      const hits = await globalSearch(text, 8)
+      if (seq === recordSeq) recordHits.value = hits
     } catch {
-      /* ignore — results stay empty */
+      if (seq === recordSeq) recordHits.value = []
+    } finally {
+      if (seq === recordSeq) searchingRecords.value = false
     }
   }, 250)
 })
@@ -82,7 +144,15 @@ watch(doctypeQuery, async (q) => {
 function openResult(name: string) {
   showSearchResults.value = false
   doctypeQuery.value = ''
+  recordHits.value = []
   router.push(paths.builder(name))
+}
+
+function openRecord(hit: GlobalSearchHit) {
+  showSearchResults.value = false
+  doctypeQuery.value = ''
+  recordHits.value = []
+  router.push(paths.docForm(hit.doctype, hit.name))
 }
 
 function onSearchBlur() {
@@ -93,7 +163,12 @@ function onSearchBlur() {
 
 function onSearchEnter() {
   const first = searchResults.value[0]
-  if (first) openResult(first.name)
+  if (first) {
+    openResult(first.name)
+    return
+  }
+  const hit = recordHits.value[0]
+  if (hit) openRecord(hit)
 }
 
 onMounted(async () => {
@@ -107,161 +182,121 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex min-h-screen flex-col bg-canvas">
-    <!-- Top navbar: 48px -->
-    <header class="sticky top-0 z-40 flex h-12 shrink-0 items-center gap-3 border-b border-line bg-white px-3">
-      <button
-        class="flex h-7 w-7 items-center justify-center rounded text-muted hover:bg-hover hover:text-ink lg:hidden"
-        aria-label="Toggle sidebar"
-        @click="collapsed = !collapsed"
-      >
-        <AppIcon name="menu" :size="18" />
-      </button>
+  <div class="flex min-h-screen bg-surface-gray-1">
+    <!-- Sidebar -->
+    <div class="sticky top-0 hidden h-screen shrink-0 md:block">
+      <Sidebar v-model:collapsed="collapsed" width="15rem" collapsed-width="3rem">
+        <SidebarHeader title="rweb" :subtitle="`${editionLabel} build`">
+          <template #prefix>
+            <span class="flex h-full w-full items-center justify-center bg-surface-gray-9 text-sm font-bold text-white">r</span>
+          </template>
+        </SidebarHeader>
 
-      <RouterLink to="/doctypes" class="flex items-center gap-2 pr-1">
-        <span class="flex h-6 w-6 items-center justify-center rounded-md bg-primary text-[13px] font-bold text-white">r</span>
-        <span class="text-[15px] font-semibold tracking-tight text-ink">rweb</span>
-      </RouterLink>
-
-      <div class="mx-1 hidden h-5 w-px bg-line sm:block" />
-
-      <div class="relative w-full max-w-[420px]">
-        <span class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-faint">
-          <AppIcon name="search" :size="14" />
-        </span>
-        <input
-          v-model="doctypeQuery"
-          placeholder="Search DocTypes…"
-          class="h-7 w-full rounded-md border border-transparent bg-[#f4f5f6] pl-7 pr-2 text-[12.5px] text-ink placeholder:text-faint outline-none transition-colors hover:bg-[#eef0f2] focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/15"
-          @focus="showSearchResults = true"
-          @blur="onSearchBlur"
-          @keydown.enter="onSearchEnter"
-        />
-        <div
-          v-if="showSearchResults && doctypeQuery.trim()"
-          class="absolute left-0 top-9 z-50 w-full overflow-hidden rounded-md border border-line bg-white py-1 shadow-lg shadow-black/5"
-        >
-          <button
-            v-for="r in searchResults"
-            :key="r.name"
-            class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] hover:bg-hover"
-            @mousedown.prevent="openResult(r.name)"
-          >
-            <AppIcon name="doc-text" :size="13" class="text-faint" />
-            <span class="text-ink">{{ r.name }}</span>
-            <span class="ml-auto text-[11px] text-faint">{{ r.module }}</span>
-          </button>
-          <div v-if="searchResults.length === 0" class="px-3 py-2 text-[12px] text-faint">No DocTypes found</div>
-        </div>
-      </div>
-
-      <div class="ml-auto flex items-center gap-3">
-        <span
-          v-if="roles.length"
-          class="hidden items-center gap-1 rounded-full bg-primary-light px-2 py-0.5 text-[11px] font-medium text-primary sm:inline-flex"
-        >
-          {{ primaryRole }}
-        </span>
-        <div class="flex items-center gap-2">
-          <span
-            class="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-primary to-[#1573c8] text-[11px] font-semibold text-white"
-            :title="auth.user?.email"
-          >
-            {{ loadingMe ? '' : initials }}
-          </span>
-        </div>
-      </div>
-    </header>
-
-    <div class="flex min-h-0 flex-1">
-      <!-- Sidebar -->
-      <aside
-        :class="[
-          'sticky top-12 hidden h-[calc(100vh-3rem)] shrink-0 flex-col border-r border-line bg-sidebar transition-[width] duration-150 md:flex',
-          collapsed ? 'w-[52px]' : 'w-56',
-        ]"
-      >
-        <nav class="flex-1 overflow-y-auto py-3">
-          <p v-if="!collapsed" class="px-4 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.6px] text-faint">
-            Workspaces
-          </p>
-          <RouterLink
-            to="/doctypes"
-            :class="[
-              'group relative flex items-center gap-2.5 py-[7px] text-[13px] transition-colors',
-              collapsed ? 'justify-center px-0' : 'px-4',
-              isDoctypesActive ? 'bg-primary-light font-medium text-primary' : 'text-ink-soft hover:bg-[#ecedef] hover:text-ink',
-            ]"
-            :title="collapsed ? 'DocTypes' : undefined"
-          >
-            <span
-              v-if="isDoctypesActive && !collapsed"
-              class="absolute inset-y-0 left-0 w-[3px] rounded-r bg-primary"
+        <div class="flex-1 overflow-y-auto px-2 py-2">
+          <SidebarSection label="Workspaces">
+            <SidebarItem label="DocTypes" icon="lucide-layout-grid" :route="{ name: 'doctype-list' }" :active="isDoctypesActive" />
+            <SidebarItem label="Reports" icon="lucide-table-2" :route="{ name: 'reports' }" :active="isReportsActive" />
+            <SidebarItem label="Sites" icon="lucide-server" suffix="soon" class="pointer-events-none opacity-50" />
+            <SidebarItem
+              v-if="devEnabled"
+              label="Dev"
+              icon="lucide-sliders-horizontal"
+              :route="{ name: 'dev' }"
+              :active="isDevActive"
             />
-            <AppIcon name="grid" :size="15" />
-            <span v-if="!collapsed">DocTypes</span>
-          </RouterLink>
-          <div
-            :class="[
-              'flex items-center gap-2.5 py-[7px] text-[13px] text-faint',
-              collapsed ? 'justify-center px-0' : 'px-4',
-            ]"
-            title="Sites (coming soon)"
-            aria-disabled="true"
-          >
-            <AppIcon name="server" :size="15" />
-            <span v-if="!collapsed">Sites</span>
-            <span v-if="!collapsed" class="ml-auto rounded bg-line-soft px-1 text-[9px] font-semibold uppercase text-faint">soon</span>
-          </div>
-          <RouterLink
-            to="/dev"
-            :class="[
-              'group relative flex items-center gap-2.5 py-[7px] text-[13px] transition-colors',
-              collapsed ? 'justify-center px-0' : 'px-4',
-              isDevActive ? 'bg-primary-light font-medium text-primary' : 'text-ink-soft hover:bg-[#ecedef] hover:text-ink',
-            ]"
-            :title="collapsed ? 'Dev processes' : undefined"
-          >
-            <span v-if="isDevActive && !collapsed" class="absolute inset-y-0 left-0 w-[3px] rounded-r bg-primary" />
-            <AppIcon name="sliders" :size="15" />
-            <span v-if="!collapsed">Dev</span>
-          </RouterLink>
-        </nav>
+            <SidebarItem v-else label="Dev" icon="lucide-sliders-horizontal" suffix="off" class="pointer-events-none opacity-50" />
+            <SidebarItem label="Settings" icon="lucide-key-round" :route="{ name: 'settings' }" :active="isSettingsActive" />
+          </SidebarSection>
+        </div>
 
-        <!-- User card -->
-        <div class="border-t border-line p-2.5">
-          <div :class="collapsed ? 'flex justify-center' : 'flex items-center gap-2'">
-            <span
-              class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary to-[#1573c8] text-[11px] font-semibold text-white"
-            >
+        <div class="border-t border-outline-gray-1 px-2 py-2">
+          <SidebarCollapseToggle />
+          <div class="mt-1 flex items-center gap-2 rounded-6 px-2 py-1.5">
+            <span class="flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-gray-9 text-xs font-semibold text-white">
               {{ initials }}
             </span>
-            <div v-if="!collapsed" class="min-w-0 flex-1">
-              <p class="truncate text-[12px] font-medium text-ink" :title="auth.user?.email">{{ auth.user?.email || auth.user?.name || 'Loading…' }}</p>
-              <p class="truncate text-[10.5px] text-faint" :title="roles.join(', ')">
-                {{ roles.length ? roles.join(', ') : '—' }}
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm text-ink-gray-8" :title="auth.user?.email">
+                {{ loadingMe ? 'Loading…' : auth.user?.email || auth.user?.name || 'Guest' }}
+              </p>
+              <p class="truncate text-xs text-ink-gray-5" :title="roles.join(', ')">
+                {{ roles.length ? primaryRole : '—' }}
               </p>
             </div>
-            <button
-              v-if="!collapsed"
-              class="shrink-0 rounded p-1 text-muted hover:bg-hover hover:text-danger"
-              title="Sign out"
-              aria-label="Sign out"
-              @click="signOut"
-            >
-              <AppIcon name="logout" :size="14" />
-            </button>
           </div>
-          <button
-            v-if="collapsed"
-            class="mt-2 flex w-full justify-center rounded p-1 text-muted hover:bg-hover hover:text-danger"
-            title="Sign out"
-            @click="signOut"
-          >
-            <AppIcon name="logout" :size="14" />
-          </button>
         </div>
-      </aside>
+      </Sidebar>
+    </div>
+
+    <div class="flex min-w-0 flex-1 flex-col">
+      <!-- Top bar -->
+      <header class="sticky top-0 z-40 flex h-12 shrink-0 items-center gap-3 border-b border-outline-gray-1 bg-surface-white px-4">
+        <div class="relative w-full max-w-[420px]">
+          <TextInput
+            v-model="doctypeQuery"
+            variant="subtle"
+            size="sm"
+            placeholder="Search DocTypes and records…"
+            @focus="showSearchResults = true"
+            @blur="onSearchBlur"
+            @keydown.enter="onSearchEnter"
+          >
+            <template #prefix>
+              <span class="lucide-search size-4 text-ink-gray-5" />
+            </template>
+          </TextInput>
+
+          <div
+            v-if="showSearchResults && doctypeQuery.trim()"
+            class="absolute left-0 top-9 z-50 max-h-[420px] w-full overflow-y-auto rounded-6 border border-outline-gray-1 bg-surface-white py-1 shadow-lg"
+          >
+            <div v-if="searchResults.length" class="px-3 pb-0.5 pt-1 text-xs text-ink-gray-5">DocTypes</div>
+            <button
+              v-for="r in searchResults"
+              :key="r.name"
+              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-gray-2"
+              @mousedown.prevent="openResult(r.name)"
+            >
+              <span class="lucide-file-text size-3.5 text-ink-gray-5" />
+              <span class="text-ink-gray-9">{{ r.name }}</span>
+              <span class="ml-auto text-xs text-ink-gray-5">{{ r.module }}</span>
+            </button>
+
+            <div v-if="recordHits.length" class="mt-0.5 border-t border-outline-gray-1 px-3 pb-0.5 pt-1.5 text-xs text-ink-gray-5">Records</div>
+            <button
+              v-for="hit in recordHits"
+              :key="`${hit.doctype}:${hit.name}`"
+              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-gray-2"
+              @mousedown.prevent="openRecord(hit)"
+            >
+              <span class="lucide-file size-3.5 text-ink-gray-5" />
+              <span class="min-w-0 truncate text-ink-gray-9">{{ hit.title || hit.name }}</span>
+              <span class="ml-auto shrink-0 text-xs text-ink-gray-5">{{ hit.doctype }}</span>
+            </button>
+
+            <div v-if="searchingRecords && !recordHits.length" class="px-3 py-2 text-sm text-ink-gray-5">Searching records…</div>
+            <div v-else-if="searchResults.length === 0 && recordHits.length === 0 && doctypeQuery.trim().length >= 2" class="px-3 py-2 text-sm text-ink-gray-5">No matches found</div>
+          </div>
+        </div>
+
+        <div class="ml-auto flex items-center gap-2">
+          <Badge v-if="roles.length" theme="gray" variant="subtle" size="sm" :label="primaryRole" class="hidden sm:inline-flex" />
+          <Dropdown :options="userMenu" match-trigger-width>
+            <template #default="{ open }">
+              <button
+                class="flex h-8 items-center gap-1 rounded-6 px-1.5 transition-colors"
+                :class="open ? 'bg-surface-gray-3' : 'hover:bg-surface-gray-2'"
+                :title="auth.user?.email"
+              >
+                <span class="flex size-7 items-center justify-center rounded-full bg-surface-gray-9 text-xs font-semibold text-white">
+                  {{ loadingMe ? '' : initials }}
+                </span>
+                <span class="lucide-chevron-down size-3.5 text-ink-gray-5" />
+              </button>
+            </template>
+          </Dropdown>
+        </div>
+      </header>
 
       <!-- Main -->
       <main class="min-w-0 flex-1">

@@ -36,9 +36,15 @@ impl TursoError {
     /// True for MVCC write conflicts / busy errors that are safe to retry.
     pub fn is_retryable(&self) -> bool {
         let msg = self.to_string().to_ascii_lowercase();
-        ["conflict", "busy", "snapshot", "database is locked", "write-write"]
-            .iter()
-            .any(|needle| msg.contains(needle))
+        [
+            "conflict",
+            "busy",
+            "snapshot",
+            "database is locked",
+            "write-write",
+        ]
+        .iter()
+        .any(|needle| msg.contains(needle))
     }
 }
 

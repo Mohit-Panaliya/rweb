@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { INPUT_CLASS } from './styles'
+import { Select } from 'frappe-ui'
 
 const props = withDefaults(
   defineProps<{
@@ -16,37 +16,27 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>()
 
 const value = computed(() => (props.modelValue === null || props.modelValue === undefined ? '' : String(props.modelValue)))
 
-function onChange(ev: Event) {
-  emit('update:modelValue', (ev.target as HTMLSelectElement).value)
+const uiOptions = computed(() => {
+  const opts = props.options.map((o) => ({ label: o.label ?? String(o.value), value: o.value }))
+  if (props.emptyLabel !== undefined) return [{ label: props.emptyLabel, value: '' }, ...opts]
+  return opts
+})
+
+const model = computed(() => (value.value === '' && props.emptyLabel === undefined ? null : value.value))
+
+function onUpdate(next: string | number | null | undefined) {
+  emit('update:modelValue', next === null || next === undefined ? '' : String(next))
 }
 </script>
 
 <template>
-  <div class="relative">
-    <select
-      :class="[INPUT_CLASS, 'cursor-pointer appearance-none pr-7']"
-      :value="value"
-      :disabled="disabled"
-      @change="onChange"
-    >
-      <option v-if="emptyLabel !== undefined" value="">{{ emptyLabel }}</option>
-      <option v-else-if="!value && placeholder" value="" disabled>{{ placeholder }}</option>
-      <option v-for="o in options" :key="String(o.value)" :value="String(o.value)">
-        {{ o.label ?? o.value }}
-      </option>
-    </select>
-    <svg
-      class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-faint"
-      width="12"
-      height="12"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    >
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  </div>
+  <Select
+    size="sm"
+    variant="outline"
+    :model-value="model"
+    :options="uiOptions"
+    :placeholder="placeholder"
+    :disabled="disabled"
+    @update:model-value="onUpdate"
+  />
 </template>

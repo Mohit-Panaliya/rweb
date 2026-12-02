@@ -60,9 +60,15 @@ pub async fn connect_memory() -> Result<TursoConnection, TursoError> {
 /// conflicts surface as busy/snapshot/conflict errors from Turso.
 pub fn is_retryable(err: &sea_orm::DbErr) -> bool {
     let msg = err.to_string().to_ascii_lowercase();
-    ["conflict", "busy", "snapshot", "database is locked", "write-write"]
-        .iter()
-        .any(|needle| msg.contains(needle))
+    [
+        "conflict",
+        "busy",
+        "snapshot",
+        "database is locked",
+        "write-write",
+    ]
+    .iter()
+    .any(|needle| msg.contains(needle))
 }
 
 #[cfg(test)]
@@ -81,11 +87,16 @@ mod tests {
     #[tokio::test]
     async fn test_connect_memory() {
         let db = connect_memory().await.unwrap();
-        db.execute_unprepared("CREATE TABLE IF NOT EXISTS test (id INTEGER PRIMARY KEY, name TEXT)")
-            .await
-            .unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS test (id INTEGER PRIMARY KEY, name TEXT)",
+        )
+        .await
+        .unwrap();
         let rows = db
-            .query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT * FROM test"))
+            .query_all_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT * FROM test",
+            ))
             .await
             .unwrap();
         assert!(rows.is_empty());
@@ -96,9 +107,11 @@ mod tests {
         let path = temp_db("file");
         let _ = std::fs::remove_file(&path);
         let db = connect(&path).await.unwrap();
-        db.execute_unprepared("CREATE TABLE IF NOT EXISTS test (id INTEGER PRIMARY KEY, name TEXT)")
-            .await
-            .unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS test (id INTEGER PRIMARY KEY, name TEXT)",
+        )
+        .await
+        .unwrap();
         drop(db);
         let _ = std::fs::remove_file(&path);
     }

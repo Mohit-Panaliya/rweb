@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { INPUT_CLASS, MONO_INPUT_CLASS } from './styles'
+import { TextInput } from 'frappe-ui'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     modelValue: string
     type?: string
@@ -18,19 +17,14 @@ const props = withDefaults(
   { type: 'text' },
 )
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'enter'): void }>()
-
-const cls = computed(() => (props.mono ? MONO_INPUT_CLASS : INPUT_CLASS))
-
-function onInput(ev: Event) {
-  emit('update:modelValue', (ev.target as HTMLInputElement).value)
-}
 </script>
 
 <template>
-  <input
-    :class="cls"
-    :type="type"
-    :value="modelValue"
+  <TextInput
+    size="sm"
+    variant="outline"
+    :model-value="modelValue"
+    :type="type as any"
     :placeholder="placeholder"
     :disabled="disabled"
     :readonly="readonly"
@@ -38,7 +32,8 @@ function onInput(ev: Event) {
     :name="name"
     :autocomplete="autocomplete"
     :inputmode="inputmode"
-    @input="onInput"
+    :class="mono ? 'font-mono' : ''"
+    @update:model-value="(v: string) => emit('update:modelValue', v)"
     @keydown.enter="emit('enter')"
   />
 </template>

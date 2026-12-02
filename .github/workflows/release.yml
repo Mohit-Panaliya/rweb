@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            name: rweb-linux-x64
+            bin: rweb-cli
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            name: rweb-macos-arm64
+            bin: rweb-cli
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: rweb-windows-x64
+            bin: rweb-cli.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --bin rweb-cli --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          src="target/${{ matrix.target }}/release/${{ matrix.bin }}"
+          out="dist/${{ matrix.name }}"
+          case "${{ matrix.name }}" in
+            *windows*) out="$out.exe" ;;
+          esac
+          cp "$src" "$out"
+          cd dist
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$(basename "$out")" > "$(basename "$out").sha256"
+          else
+            shasum -a 256 "$(basename "$out")" > "$(basename "$out").sha256"
+          fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

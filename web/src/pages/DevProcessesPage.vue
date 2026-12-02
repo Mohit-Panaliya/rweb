@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import PageHeader from '../components/PageHeader.vue'
-import AppButton from '../components/AppButton.vue'
-import AppIcon from '../components/AppIcon.vue'
+import { Button, TextInput } from 'frappe-ui'
 import StatusPill from '../components/StatusPill.vue'
 import {
   ApiError,
@@ -139,72 +138,51 @@ onBeforeUnmount(() => window.clearInterval(timer))
       subtitle="Start and stop long-running services from the Desk. Requires Administrator."
     >
       <template #actions>
-        <AppButton size="sm" @click="load()">
-          <template #icon><AppIcon name="refresh" :size="13" /></template>
-          Refresh
-        </AppButton>
+        <Button theme="gray" variant="subtle" size="sm" icon-left="lucide-refresh-cw" label="Refresh" @click="load()" />
       </template>
     </PageHeader>
 
     <div class="mx-auto w-full max-w-[1400px] space-y-4 px-6 py-5">
-      <div v-if="unavailable" class="rounded-lg border border-line bg-white px-6 py-10 text-center">
-        <div class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-danger-bg text-danger">
-          <AppIcon name="alert" :size="20" />
+      <div v-if="unavailable" class="rounded-8 border border-outline-gray-1 bg-surface-white px-6 py-10 text-center">
+        <div class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-surface-red-1 text-ink-red-7">
+          <span class="lucide-triangle-alert size-5" />
         </div>
-        <p class="text-[13px] font-medium text-ink">Process control is not available</p>
-        <p class="mt-1 text-[12px] text-muted">{{ unavailable }}</p>
-        <p class="mt-2 text-[11.5px] text-faint">This needs the full build and an Administrator / System Manager session.</p>
+        <p class="text-[13px] font-medium text-ink-gray-9">Process control is not available</p>
+        <p class="mt-1 text-[12px] text-ink-gray-5">{{ unavailable }}</p>
+        <p class="mt-2 text-[11.5px] text-ink-gray-4">This needs the full build and an Administrator / System Manager session.</p>
       </div>
 
       <template v-else>
         <!-- Start form -->
         <form
-          class="flex flex-col gap-3 rounded-lg border border-line bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] md:flex-row md:items-end"
+          class="flex flex-col gap-3 rounded-8 border border-outline-gray-1 bg-surface-white p-4  md:flex-row md:items-end"
           @submit.prevent="start"
         >
-          <label class="block md:w-40">
-            <span class="mb-1 block text-[11px] font-medium uppercase tracking-[0.3px] text-muted">Name</span>
-            <input
-              v-model="form.name"
-              placeholder="proc name"
-              class="h-8 w-full rounded-md border border-field-border bg-white px-2 text-[12.5px] text-ink placeholder:text-faint outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
-            />
-          </label>
-          <label class="block flex-1">
-            <span class="mb-1 block text-[11px] font-medium uppercase tracking-[0.3px] text-muted">Command</span>
-            <input
-              v-model="form.command"
-              placeholder="npm run dev"
-              class="h-8 w-full rounded-md border border-field-border bg-white px-2 font-mono text-[12.5px] text-ink placeholder:text-faint outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
-            />
-          </label>
-          <label class="block flex-1">
-            <span class="mb-1 block text-[11px] font-medium uppercase tracking-[0.3px] text-muted">Working dir</span>
-            <input
-              v-model="form.cwd"
-              placeholder="(server workdir)"
-              class="h-8 w-full rounded-md border border-field-border bg-white px-2 font-mono text-[12.5px] text-ink placeholder:text-faint outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
-            />
-          </label>
-          <AppButton type="submit" variant="primary" :disabled="starting">
-            <template #icon><AppIcon name="plus" :size="14" /></template>
-            Start
-          </AppButton>
+          <div class="md:w-40">
+            <TextInput v-model="form.name" size="sm" variant="outline" label="Name" placeholder="proc name" />
+          </div>
+          <div class="flex-1">
+            <TextInput v-model="form.command" size="sm" variant="outline" label="Command" placeholder="npm run dev" class="font-mono" />
+          </div>
+          <div class="flex-1">
+            <TextInput v-model="form.cwd" size="sm" variant="outline" label="Working dir" placeholder="(server workdir)" class="font-mono" />
+          </div>
+          <Button type="submit" theme="gray" variant="solid" size="sm" icon-left="lucide-plus" label="Start" :disabled="starting" />
         </form>
 
         <!-- List -->
-        <div class="overflow-hidden rounded-lg border border-line bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-          <div v-if="loading" class="px-4 py-10 text-center text-[12.5px] text-muted">Loading processes…</div>
+        <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-white ">
+          <div v-if="loading" class="px-4 py-10 text-center text-[12.5px] text-ink-gray-5">Loading processes…</div>
           <div v-else-if="rows.length === 0" class="flex flex-col items-center gap-2 px-6 py-12 text-center">
-            <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-light text-primary">
-              <AppIcon name="server" :size="20" />
+            <div class="flex h-10 w-10 items-center justify-center rounded-8 bg-surface-gray-2 text-ink-gray-7">
+              <span class="lucide-server size-5" />
             </div>
-            <p class="text-[13px] font-medium text-ink">No processes</p>
-            <p class="max-w-sm text-[12px] text-muted">Start a dev server, worker or build watcher above. Logs stream here.</p>
+            <p class="text-[13px] font-medium text-ink-gray-9">No processes</p>
+            <p class="max-w-sm text-[12px] text-ink-gray-5">Start a dev server, worker or build watcher above. Logs stream here.</p>
           </div>
           <table v-else class="w-full border-collapse text-[12.5px]">
             <thead>
-              <tr class="border-b border-line bg-[#fafbfc] text-left text-[11px] font-semibold uppercase tracking-[0.3px] text-muted">
+              <tr class="border-b border-outline-gray-1 bg-surface-gray-1 text-left text-[11px] font-semibold uppercase tracking-[0.3px] text-ink-gray-5">
                 <th class="px-4 py-2 font-semibold">Name</th>
                 <th class="px-4 py-2 font-semibold">Command</th>
                 <th class="px-4 py-2 font-semibold">Status</th>
@@ -215,43 +193,41 @@ onBeforeUnmount(() => window.clearInterval(timer))
             </thead>
             <tbody>
               <template v-for="p in rows" :key="p.id">
-                <tr class="border-b border-line-soft last:border-0 hover:bg-[#f8fafc]">
-                  <td class="px-4 py-2.5 font-medium text-ink">{{ p.id }}</td>
-                  <td class="px-4 py-2.5 font-mono text-[11.5px] text-ink-soft">{{ p.command }}</td>
+                <tr class="border-b border-outline-gray-1 last:border-0 hover:bg-surface-gray-1">
+                  <td class="px-4 py-2.5 font-medium text-ink-gray-9">{{ p.id }}</td>
+                  <td class="px-4 py-2.5 font-mono text-[11.5px] text-ink-gray-7">{{ p.command }}</td>
                   <td class="px-4 py-2.5">
                     <StatusPill :kind="kind(p.status)" :label="p.status" />
                   </td>
-                  <td class="px-4 py-2.5 tabular-nums text-ink-soft">{{ p.pid ?? '—' }}</td>
-                  <td class="px-4 py-2.5 text-muted">{{ formatDateTime(p.started_at) || '—' }}</td>
+                  <td class="px-4 py-2.5 tabular-nums text-ink-gray-7">{{ p.pid ?? '—' }}</td>
+                  <td class="px-4 py-2.5 text-ink-gray-5">{{ formatDateTime(p.started_at) || '—' }}</td>
                   <td class="px-4 py-2.5">
                     <div class="flex justify-end gap-1">
-                      <AppButton size="sm" :disabled="busy[p.id]" @click="toggleLogs(p.id)">
-                        <template #icon><AppIcon name="list" :size="13" /></template>
-                        Logs
-                      </AppButton>
-                      <AppButton
+                      <Button theme="gray" variant="subtle" size="sm" icon-left="lucide-list" label="Logs" :disabled="busy[p.id]" @click="toggleLogs(p.id)" />
+                      <Button
                         v-if="p.status === 'running'"
+                        theme="gray"
+                        variant="subtle"
                         size="sm"
+                        icon-left="lucide-square"
+                        label="Stop"
                         :disabled="busy[p.id]"
                         @click="stop(p.id)"
-                      >
-                        <template #icon><AppIcon name="x" :size="13" /></template>
-                        Stop
-                      </AppButton>
-                      <AppButton
+                      />
+                      <Button
                         v-else
+                        theme="red"
+                        variant="subtle"
                         size="sm"
-                        variant="danger"
+                        icon-left="lucide-trash-2"
+                        label="Remove"
                         :disabled="busy[p.id]"
                         @click="remove(p.id)"
-                      >
-                        <template #icon><AppIcon name="trash" :size="13" /></template>
-                        Remove
-                      </AppButton>
+                      />
                     </div>
                   </td>
                 </tr>
-                <tr v-if="selected === p.id" class="border-b border-line-soft bg-[#0b1020]">
+                <tr v-if="selected === p.id" class="border-b border-outline-gray-1 bg-gray-950">
                   <td colspan="6" class="p-0">
                     <div class="max-h-72 overflow-auto px-4 py-3">
                       <div class="mb-2 flex items-center justify-between">
