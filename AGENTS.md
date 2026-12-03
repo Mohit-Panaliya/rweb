@@ -26,7 +26,7 @@ desk/                 # vendored frappe/frappe frontend (pinned), served at /des
 src/desk.rs           # boot payload + meta for the vendored Desk
 src/admin.rs          # embeds web/dist via include_dir! — rebuild after `vite build`
 scripts/              # smoke.sh, parity.py, variants.sh, cli.sh, sizes.sh, memory.sh, bench.sh
-docs/                 # ROADMAP.md (plan + handoff), FRAPPE-COMPAT.md (gap matrix)
+docs/                 # GETTING-STARTED (install/run), HANDOFF (session state), ROADMAP, FRAPPE-COMPAT
 ```
 
 Decisions in force:

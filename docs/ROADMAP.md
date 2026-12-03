@@ -37,9 +37,10 @@ Status: ✅ done · 🟡 partial · 🔄 in progress · ⬜ not started
 3. **Desk UI gaps** — Users page and a single-DocType detail page (the only
    two Desk surfaces still flagged in [FRAPPE-COMPAT.md](FRAPPE-COMPAT.md)),
    built with the same `web/src/ui` Reka kit.
-4. **Build speed & CI** — #22 fast build profile (lld-link, reduced debuginfo),
-   #23 xtask, #24 sccache + baselines, #25 GitHub Actions (web/lite/full build
-   matrix, smoke + parity on Linux).
+4. **Build speed & CI** — #23 xtask workflows, #24 sccache + measured build
+   baselines (fast link profile already landed: rust-lld + debug-info
+   settings), #25 GitHub Actions (web/lite/full build matrix, smoke + parity on
+   Linux).
 5. **Crate split** — #19 `rweb-core`, #20 `rweb-engine`, #21 `rweb-api` with a
    thin Loco shell; run the full harness after each split.
 6. **QuickJS depth** — #47 `frappe.db.*` / `frappe.model.*` shims +
@@ -152,7 +153,7 @@ schema changes last.
 | 19 | ⬜ Split `rweb-core` | DocType model, registry, naming |
 | 20 | ⬜ Split `rweb-engine` | document service, permissions, versions |
 | 21 | ⬜ Split `rweb-api` | controllers; thin Loco shell on top |
-| 22 | ⬜ Fast build profile | lld-link + reduced debuginfo (fixes the Windows PDB link failures) |
+| 22 | ✅ Fast build profile | `.cargo/config.toml` links with `rust-lld` (fixes the Windows PDB link failures); `profile.dev` keeps line tables for rweb (`debug = 1`) and no debug info for dependencies |
 | 23 | ⬜ `xtask` | dev/build/test/smoke workflows without shell scripts |
 | 24 | ⬜ sccache + baselines | measured build-time numbers |
 | 25 | ⬜ GitHub Actions CI | lint, build matrix (web/lite/full), smoke + parity on Linux |
@@ -161,7 +162,7 @@ schema changes last.
 
 | # | Goal | Scope |
 | --- | --- | --- |
-| 29 | ⬜ Docs: quickstart + compat matrix refresh | README quickstart, Docker image, release notes |
+| 29 | 🟡 Docs: quickstart + compat matrix refresh | Quickstart/install guide landed ([GETTING-STARTED.md](GETTING-STARTED.md)); remaining: Docker image, release notes, compat-matrix refresh |
 | — | ⬜ Release matrix | signed binaries per platform, checksums |
 
 ## Non-goals

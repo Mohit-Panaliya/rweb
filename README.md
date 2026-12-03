@@ -1,33 +1,55 @@
 # rweb
 
-A Frappe-compatible, single-binary web framework on **Rust + Loco + Turso (MVCC)**.
-DocTypes are runtime data: define one in the Desk UI and you get a table, an API,
-and CRUD — **no recompile, no rebuild, no migrations to write**.
+rweb is a **web application framework** — a Frappe-compatible one — in Rust on
+[Loco](https://loco.rs) with an embedded [Turso](https://turso.tech) (MVCC)
+database. You model an app as **DocTypes** (metadata), not code: define one in
+the Desk and rweb gives it a table, a REST API, permissions, list/form pages,
+versions, workflows and reports — **no recompile, no restart, no migration
+files to write**.
 
-## Three build variants
+## What we are building
 
-One source tree, three cargo features. Pick the footprint you need.
+- **A drop-in Frappe, reimplemented natively.** Same DocType JSON, `tab<DocType>`
+  tables, `/api/resource`, `/api/method`, sessions/CSRF/API keys and error
+  envelopes, so existing clients, scripts and mental models keep working.
+- **One binary.** Engine + API + Desk UI + database. No Python, Redis, MariaDB,
+  gunicorn or socket.io in the runtime; their capabilities are built in Rust.
+- **Data, not code.** DocType changes are DDL at save time. Schema drift is
+  migrated online with batched backfill — the physical table is never rebuilt.
+- **Batteries included.** Auth, roles, field-level permissions, doc shares, files,
+  comments/timeline, assignments, tags, global search, saved filters, workflows,
+  bulk edit, CSV import/export, query reports, Typst PDF, email queue,
+  scheduler + persistent job queue, SSE realtime, cache, rate limiting, audit
+  logs, and a sandboxed QuickJS runtime for server scripts.
+- **One codebase, three editions**: `full` (everything), `lite` (no background
+  services), and a ~0.27 MB static-site host.
 
-| Variant | Build | Size | What you get |
-| --- | --- | --- | --- |
-| **Web** | `cargo build -p rweb-web --profile tiny` | ~0.27 MB | Standalone static site host. Serves `RWEB_WEB_ROOT`, ETag/304, SPA fallback. No DB, no tokio. |
-| **Lite** | `cargo build --no-default-features --features lite` | single binary | CRUD + embedded Desk. Auth/roles, DocType builder, REST API. No process supervisor, no background workers. |
-| **Full** | `cargo build` (default `full`) | single binary | Everything in Lite plus the dev process supervisor (`/api/dev/processes`), background workers, and web-UI start/stop of child services. |
+## Quick start
 
 ```bash
-# web site host — point it at a folder of static files
-cargo build -p rweb-web --profile tiny
-PORT=8080 RWEB_WEB_ROOT=./sites/acme ./target/tiny/rweb-web
-
-# lite — CRUD + backend UI
-cargo build --no-default-features --features lite
-RWEB_DB=data/rweb.db ./target/debug/rweb-cli start
-
-# full — everything, default
+git clone https://github.com/Mohit-Panaliya/rweb.git && cd rweb
+(cd web && npm install && npm run build)    # Desk SPA -> web/dist (embedded in the binary)
+cargo build                                  # full edition
 RWEB_DB=data/rweb.db ./target/debug/rweb-cli start
 ```
 
-`[profile.tiny]` keeps `opt-level = "z"`, LTO, `panic = "abort"`, stripped.
+Open http://localhost:5150/admin and sign in with `admin@example.com` / `admin`.
+Install prerequisites, create your first DocType, call the API, run the test
+harness and fix common issues: **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)**.
+
+## Editions
+
+One source tree; DocTypes and data are runtime state, so switching editions
+never needs a recompile.
+
+| Edition | Build | What you get |
+| --- | --- | --- |
+| **full** (default) | `cargo build` | Everything: engine, API, Desk, scheduler/queue, dev process supervisor (`/api/dev/processes`) |
+| **lite** | `cargo build --no-default-features --features lite` | CRUD + Desk + API; no background workers, no supervisor |
+| **web** | `cargo build -p rweb-web --profile tiny` | Standalone static host (`RWEB_WEB_ROOT`, ETag/304, SPA fallback); no DB, no tokio |
+
+`cargo xtask build-lite` / `cargo xtask build-web` build and stage them under
+`target/variants/`; `scripts/variants.sh` verifies all three serve the Desk.
 
 ## What you get
 
@@ -99,7 +121,7 @@ All of these are also served under `/admin/api/...` for the embedded Desk.
 ```
 POST /register      {email, password, name}
 GET  /verify/{token}
-POST /login         {email, password} → {token}
+POST /login         {email, password} → {token, csrf_token, pid, name, is_verified}
 POST /forgot        {email}
 POST /reset         {token, password}
 GET  /current       (aliased /me)   Authorization: Bearer <token>
@@ -107,6 +129,9 @@ POST /magic-link    {email}
 GET  /magic-link/{token}
 POST /resend-verification-mail {email}
 ```
+Login also sets `sid` and `csrf_token` cookies (Frappe-style clients).
+Session-authenticated mutations require `X-Frappe-CSRF-Token: <csrf_token>`;
+`Authorization: Bearer <token>` is accepted without it.
 
 ### Health — `/api/health`
 ```
@@ -239,7 +264,7 @@ desk/                    vendored frappe/frappe frontend (pinned SHA) + esbuild 
 web/                     rweb Desk SPA (Vue 3 + Reka UI, built into web/dist, served at /admin)
 migration/               SeaORM migrations (framework DB only)
 config/                  Loco YAML config
-docs/                    Frappe compatibility map, stack comparison
+docs/                    getting started, handoff, roadmap, compatibility map, stack comparison
 scripts/                 verification harness: parity.py, smoke.sh, cli.sh,
                          ratelimit.sh, variants.sh, memory.sh, sizes.sh, bench.sh
 ```
@@ -258,6 +283,19 @@ bash scripts/memory.sh      # idle/warm RSS budgets
 bash scripts/sizes.sh       # Desk bundle and binary size budgets
 bash scripts/bench.sh       # boot, schema create, insert throughput, list latency
 ```
+
+Ports, prerequisites and the exact server recipe per script live in
+[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md#6-verify-a-change).
+
+## Documentation
+
+| Doc | What it covers |
+| --- | --- |
+| [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) | prerequisites, install/build/run, first DocType, API auth, verification, troubleshooting |
+| [docs/HANDOFF.md](docs/HANDOFF.md) | current state, session log, architecture map, exact commands, guardrails, quality rating |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | remaining work in execution order, each item tied to the compat matrix |
+| [docs/FRAPPE-COMPAT.md](docs/FRAPPE-COMPAT.md) | feature-by-feature coverage versus Frappe and the task that closes each gap |
+| [docs/STACK-COMPARISON.md](docs/STACK-COMPARISON.md) | rweb vs. a Frappe bench vs. Node/Express: processes, memory, boot |
 
 ## Design decisions
 

@@ -25,8 +25,8 @@ A **Frappe replica on Rust + Loco + Turso** (MVCC), built by Mohit P / Imran A
 | Branch / commit | `main` @ `a79e2d3` ("Rebuild the Desk SPA on Reka UI primitives"), pushed to `github.com/Mohit-Panaliya/rweb` |
 | Previous commit | `816e463` vendored Frappe Desk + backend wiring |
 | Working tree | clean at handoff |
-| Rust | edition 2021, Loco 1.1, axum 0.8, Sea-ORM 2.0 + `crates/sea-orm-turso`, Typst 0.13, rquickjs 0.9 |
-| Frontend | Vue 3.5 + Vite + Tailwind 3 + **Reka UI 2.12** + vue-sonner |
+| Rust | edition 2021, Loco `loco-rs` 1.4.0, axum 0.8, Sea-ORM 2.0 + `crates/sea-orm-turso`, Typst 0.13, rquickjs 0.9 |
+| Frontend | Vue 3.5.46 + Vite + Tailwind 3 + **Reka UI 2.12.0** + vue-sonner 2.0.9 (frappe-ui 1.2.0 for the Tailwind preset only) |
 | Dev OS | Windows 10.0.26300, Git Bash, Node v24.22.1, Python (for `scripts/parity.py`) |
 
 Verified gates at this commit (all green):
@@ -142,8 +142,11 @@ web             cargo build -p rweb-web --profile tiny   # static host, no DB
 
 ## 6. Backend/API facts discovered
 
-- Login: `POST /api/auth/login` `{usr, pwd}`; response includes `csrf_token`;
-  mutations need `X-Frappe-CSRF-Token` (plus `sid` cookie).
+- Login: `POST /api/auth/login` `{email, password}` → `{token, csrf_token, pid,
+  name, is_verified}`; `sid` + `csrf_token` cookies are set too. Mutations on
+  session cookies need `X-Frappe-CSRF-Token` (checked in
+  [src/authz.rs](../src/authz.rs)); `Authorization: Bearer <token>` is
+  accepted without it.
 - REST v2 lives at `/api/v2/document/...`; the Desk's `db.js` appends `/`, so
   trailing-slash variants are registered in `Hooks::after_routes` via
   `controllers::api_v2::trailing_routes` (plain duplicate `.route()` panics
@@ -153,6 +156,8 @@ web             cargo build -p rweb-web --profile tiny   # static host, no DB
 - 5xx/4xx shapes follow Frappe: `exc_type`, `exception`, `_server_messages`.
 
 ## 7. How to run and verify (copy-paste)
+
+Step-by-step install and first-run walkthrough: [GETTING-STARTED.md](GETTING-STARTED.md).
 
 ```bash
 # build UI, then binary (binary embeds web/dist)
@@ -187,16 +192,19 @@ Variant binaries are produced by `cargo xtask build-lite` / `build-web`
    suite is green alongside the shell harnesses.
 2. Desk gaps: Users page, single-DocType detail page (only two surfaces still
    flagged in [FRAPPE-COMPAT.md](FRAPPE-COMPAT.md)).
-3. #22 fast build profile (lld-link/reduced debuginfo) — profile.dev already
-   sets `debug = 1` + `debug = false` for deps; lld not wired yet.
-4. #23 xtask workflows, #24 sccache + build baselines, #25 GitHub Actions
-   (Linux build matrix, smoke + parity).
+3. #22 fast build profile **landed**: `.cargo/config.toml` links with
+   `rust-lld`, `profile.dev` uses `debug = 1` and no dep debug info. Remaining
+   build work is measurement: #24 sccache + baselines.
+4. #23 xtask workflows (`build-lite`, `build-web` already exist), #25 GitHub
+   Actions (Linux build matrix, smoke + parity).
 5. #19–#21 crate split: `rweb-core` (model/registry/naming), `rweb-engine`
    (document service/permissions/versions), `rweb-api` (controllers) + thin
    Loco shell. Run the full harness after each split.
 6. #47 QuickJS `frappe.db.*` / `frappe.model.*` shims + server-side queries
    (remainder of #28).
-7. #29 docs/Docker/release matrix (signed binaries + checksums).
+7. #29 docs/Docker/release — quickstart landed ([GETTING-STARTED.md](GETTING-STARTED.md));
+   remaining: Docker image, release notes, compat-matrix refresh, signed
+   binaries + checksums.
 8. Parked: #57 vendored-Desk cutover; #55 further `/desk` stubs. Resume only
    by explicit decision.
 
