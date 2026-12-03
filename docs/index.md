@@ -35,8 +35,8 @@ features:
 
 | If you want to… | Read |
 | --- | --- |
-| install and run rweb | [Getting started](/getting-started) |
-| understand how the pieces fit | [Architecture](/architecture) |
-| call the API | [HTTP API](/api) |
-| know what Frappe features work | [Frappe compatibility](/frappe-compat) |
-| see what is next | [Roadmap](/roadmap) |
+| install and run rweb | [Getting started](getting-started.md) |
+| understand how the pieces fit | [Architecture](architecture.md) |
+| call the API | [HTTP API](api.md) |
+| know what Frappe features work | [Frappe compatibility](frappe-compat.md) |
+| see what is next | [Roadmap](roadmap.md) |

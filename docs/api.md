@@ -90,7 +90,7 @@ frappe.client.delete            {"doctype","name"}
 
 Desk-specific methods (`frappe.desk.form.load.get_docinfo`, `search_link`,
 workflow, list filters, report view, export/import, print formats) are covered
-in the [compatibility matrix](/frappe-compat).
+in the [compatibility matrix](frappe-compat.md).
 
 ## REST v2 — `/api/v2`
 
