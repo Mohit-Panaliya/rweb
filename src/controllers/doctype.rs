@@ -48,6 +48,9 @@ async fn save(
             "Only System Manager or Administrator can edit DocTypes",
         ));
     }
+    // The Desk's sort-order control sends "ASC"/"DESC"; store Frappe's lowercase form.
+    let mut dt = dt;
+    dt.sort_order = dt.sort_order.trim().to_ascii_lowercase();
     if let Err(message) = dt.validate() {
         return bad_request(message);
     }

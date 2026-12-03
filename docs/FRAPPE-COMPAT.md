@@ -65,7 +65,7 @@ Task IDs refer to the project plan (the working task list).
 | Auth: session (`sid`) + CSRF | ✅ `sid`/`csrf_token` cookies, `X-Frappe-CSRF-Token` on unsafe methods; sessions listed and revocable in Settings | — |
 | Auth: API key/secret (`token k:s`) | ✅ `__rweb_api_key`, issued at login/boot | key rotation |
 | Session list / revoke | ✅ `/api/auth/sessions` GET/DELETE + Desk Settings page | — |
-| Desk UI (frappe-ui) | ✅ shell rebuilt on `frappe-ui` 1.2 + Espresso tokens: sidebar nav, dropdown user menu, Dialog field editor, TextInput/Select/Checkbox adapters across lists, forms, builder, Settings, Reports, Dev, Login (#52) | Desk users page, single-DocType page |
+| Desk UI (`/admin`) | ✅ rweb Desk rebuilt on Reka UI 2.12 headless primitives (Select, Dialog, DropdownMenu, Checkbox) + vue-sonner toasts; frappe-ui is kept only for its Espresso Tailwind token preset. Shell, DocType list/builder, record form + timeline, filters, Settings, Reports, Dev, Login verified in-browser (#58) | Desk users page, single-DocType page |
 | Password policy, change, reset | ✅ min 8 chars, `/api/auth/change-password`, `frappe.core.doctype.user.user.change_password`/`update_password`, admin reset `/api/auth/users/{email}/password` | configurable policy |
 | Users & roles management | ✅ `User` DocType mirrored to `tabUser`, create/disable/delete drives the login, roles from `Has Role` child table | Desk users page |
 | Cache (`frappe.cache`, bootinfo) | ✅ TTL cache with per-user namespaces, tag invalidation, stats, `RWEB_CACHE_ENTRIES` cap | bootinfo payload |
@@ -107,5 +107,6 @@ Task IDs refer to the project plan (the working task list).
 * **One process, one file.** No MariaDB, Redis cache, Redis queue, socket.io or
   Node/esbuild at runtime — Turso + SSE + in-process workers replace them.
 * **No Python runtime.** Server scripts run in embedded QuickJS (#28/#42).
-* **Desk is the same stack as Frappe** (Vue 3 + Vite + Tailwind 3 + frappe-ui)
-  and is compiled at build time only.
+* **The rweb Desk is Vue 3 + Vite + Tailwind 3** with headless Reka UI
+  primitives, so it stays visually aligned with Frappe through the Espresso
+  token preset while owning the component code; it is compiled at build time only.

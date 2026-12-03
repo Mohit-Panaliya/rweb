@@ -317,7 +317,7 @@ pub fn meta_doc(dt: &DocType) -> Json {
     map.insert(
         "sort_order".to_string(),
         if dt.sort_order.is_empty() {
-            json!("DESC")
+            json!("desc")
         } else {
             json!(dt.sort_order)
         },

@@ -6,6 +6,50 @@ mailers, tasks, storage, caching, and testing are already integrated. **Prefer
 Loco's built-ins and generators over adding external crates or wiring
 infrastructure by hand.**
 
+## Project context (rweb) — read this first
+
+rweb is a **Frappe replica on Rust + Loco + Turso** (MVCC): zero-recompile
+DocType changes, a single binary, and a drop-in Frappe API (REST v1/v2,
+`/api/method`, DocType JSON, `tab<DocType>` tables). Python/Redis/MariaDB never
+run at runtime — their capabilities are reimplemented natively. Goal: the whole
+Frappe feature surface we can reproduce.
+
+Extra layout beyond the Loco scaffold:
+
+```
+web/                  # rweb Desk SPA — Vue 3 + Vite + Tailwind 3 + Reka UI 2.12 + vue-sonner
+web/src/ui/           # the Reka kit (Select, Dialog, Dropdown, Checkbox, inputs…)
+desk/                 # vendored frappe/frappe frontend (pinned), served at /desk only
+src/desk.rs           # boot payload + meta for the vendored Desk
+src/admin.rs          # embeds web/dist via include_dir! — rebuild after `vite build`
+scripts/              # smoke.sh, parity.py, variants.sh, cli.sh, sizes.sh, memory.sh, bench.sh
+docs/                 # ROADMAP.md (plan + handoff), FRAPPE-COMPAT.md (gap matrix)
+```
+
+Decisions in force:
+
+- **The Desk is `web/` at `/admin`** (Reka UI kit, Espresso tokens from the
+  frappe-ui Tailwind preset). `desk/` + `/desk` stays as a protocol reference;
+  it is not the migration target and must not replace `web/` without an
+  explicit call. See "Where we are" in [docs/ROADMAP.md](docs/ROADMAP.md) for
+  the live state and the ordered next steps.
+- frappe-ui is kept **only** for its Tailwind preset + `style.css`. UI
+  primitives are Reka UI; tokens are `surface-base` (not `surface-white`),
+  `ink-*` for text/fill, `outline-*` for borders only.
+- DocType changes never require a rebuild — do not break that property.
+- Windows: a running `rweb-cli.exe` locks the binary — `taskkill //IM
+  rweb-cli.exe //F` before `cargo build`.
+- After any `vite build`, rebuild the binary so `include_dir!` picks up
+  `web/dist`.
+
+Verification gates (run before calling anything done): `scripts/smoke.sh`
+(throwaway DB, 20 checks), `scripts/parity.py` (296 checks, needs a server on
+`:8455`), `scripts/variants.sh` (lite/full/web editions, Desk loads in each),
+`scripts/sizes.sh`, plus a browser pass over `/admin` (login, list, form save,
+dialog, select, toasts). Known pre-existing failure: the scaffold `cargo test`
+suite seeds a shared `rweb_test.sqlite` (`UNIQUE users.id`) and has stale auth
+insta snapshots — see ROADMAP "Where we are".
+
 ## Where things live
 
 ```

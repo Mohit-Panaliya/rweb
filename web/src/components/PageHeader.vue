@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Breadcrumbs } from 'frappe-ui'
+import { Breadcrumbs } from '../ui'
 
 const props = defineProps<{
   title: string
@@ -14,7 +14,7 @@ const items = computed(() =>
 </script>
 
 <template>
-  <div class="border-b border-outline-gray-1 bg-surface-white">
+  <div class="border-b border-outline-gray-1 bg-surface-base">
     <div class="mx-auto w-full max-w-[1400px] px-6 pb-0 pt-4">
       <Breadcrumbs v-if="items.length" :items="items" class="mb-2" />
 

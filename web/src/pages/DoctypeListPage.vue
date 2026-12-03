@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Badge, Button, TextInput } from 'frappe-ui'
+import { Badge, Button, TextInput } from '../ui'
 import { paths } from '../router'
 import PageHeader from '../components/PageHeader.vue'
 import { ApiError, listDocTypes, type DocType } from '../api'
@@ -97,7 +97,7 @@ onMounted(load)
     </PageHeader>
 
     <div class="mx-auto w-full max-w-[1400px] px-6 py-5">
-      <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-white">
+      <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-base">
         <!-- Loading -->
         <div v-if="loading" class="space-y-0">
           <div v-for="i in 6" :key="i" class="flex items-center gap-4 border-b border-outline-gray-1 px-4 py-3 last:border-0">

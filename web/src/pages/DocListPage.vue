@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Button, Select, TextInput } from 'frappe-ui'
+import { Button, Select, TextInput } from '../ui'
 import { paths } from '../router'
 import PageHeader from '../components/PageHeader.vue'
 import StatusPill from '../components/StatusPill.vue'
@@ -457,7 +457,7 @@ onMounted(load)
         <Button theme="gray" variant="solid" size="sm" label="Apply" :disabled="!bulkField || bulkBusy" :loading="bulkBusy" @click="applyBulkEdit" />
         <Button theme="gray" variant="subtle" size="sm" label="Clear" @click="selected = {}" />
       </div>
-      <div class="mb-2 flex flex-wrap items-center gap-2 rounded-6 border border-outline-gray-1 bg-surface-white px-3 py-2">
+      <div class="mb-2 flex flex-wrap items-center gap-2 rounded-6 border border-outline-gray-1 bg-surface-base px-3 py-2">
         <span class="text-sm font-medium text-ink-gray-5">Filters</span>
         <div class="min-w-[150px]">
           <Select v-model="filterField" size="sm" :options="filterFieldOptions" placeholder="Choose field…" />
@@ -474,7 +474,7 @@ onMounted(load)
           {{ labelFor(f[0]) || f[0] }} = {{ f[2] }}
           <button class="text-ink-gray-5 hover:text-ink-red-7" title="Remove filter" @click="removeFilter(i)">×</button>
         </span>
-        <span class="mx-1 h-4 w-px bg-outline-gray-2"></span>
+        <span class="mx-1 h-4 w-px bg-surface-gray-3"></span>
         <Button
           theme="gray"
           variant="solid"
@@ -493,7 +493,7 @@ onMounted(load)
           <button class="text-ink-gray-5 hover:text-ink-red-7" title="Delete saved filter" @click="removeSaved(sf)">×</button>
         </span>
       </div>
-      <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-white">
+      <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-base">
         <!-- loading skeleton -->
         <div v-if="loading">
           <div v-for="i in 6" :key="i" class="flex items-center gap-4 border-b border-outline-gray-1 px-4 py-3 last:border-0">
@@ -586,7 +586,7 @@ onMounted(load)
         </p>
         <div class="flex items-center gap-2">
           <Button theme="gray" variant="outline" size="sm" icon-left="lucide-chevron-left" label="Previous" :disabled="page === 0 || loading" @click="prevPage" />
-          <span class="rounded-4 border border-outline-gray-1 bg-surface-white px-2 py-1 text-xs tabular-nums text-ink-gray-7">Page {{ page + 1 }}</span>
+          <span class="rounded-4 border border-outline-gray-1 bg-surface-base px-2 py-1 text-xs tabular-nums text-ink-gray-7">Page {{ page + 1 }}</span>
           <Button theme="gray" variant="outline" size="sm" icon-right="lucide-chevron-right" label="Next" :disabled="!hasNext || loading" @click="nextPage" />
         </div>
       </div>

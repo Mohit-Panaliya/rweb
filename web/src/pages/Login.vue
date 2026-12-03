@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Button, ErrorMessage, TextInput } from 'frappe-ui'
+import { Button, ErrorMessage, TextInput } from '../ui'
 import { ApiError, fetchMe, login } from '../api'
 import { hasToken, setToken, setUser } from '../auth'
 import { toast } from '../toast'
@@ -66,7 +66,7 @@ async function onSubmit() {
       </div>
 
       <form
-        class="rounded-8 border border-outline-gray-1 bg-surface-white p-6 shadow-sm"
+        class="rounded-8 border border-outline-gray-1 bg-surface-base p-6 shadow-sm"
         @submit.prevent="onSubmit"
       >
         <div class="mb-4">

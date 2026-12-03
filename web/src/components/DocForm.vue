@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Button } from 'frappe-ui'
+import { Button } from '../ui'
 import { paths } from '../router'
 import ChildTable, { type ChildRow } from './ChildTable.vue'
 import DocFieldInput from './DocFieldInput.vue'
@@ -809,7 +809,7 @@ watch(
         <select
           v-if="isExisting && printFormats.length"
           v-model="selectedFormat"
-          class="h-7 min-w-[150px] rounded-4 border border-outline-gray-2 bg-surface-white px-2 text-sm text-ink-gray-8 outline-none focus:border-outline-gray-4"
+          class="h-7 min-w-[150px] rounded-4 border border-outline-gray-2 bg-surface-base px-2 text-sm text-ink-gray-8 outline-none focus:border-outline-gray-4"
           title="Print format"
         >
           <option value="">Default format</option>
@@ -1011,7 +1011,7 @@ watch(
             <section
               v-for="s in t.sections"
               :key="s.key"
-              class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-white"
+              class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-base"
             >
               <header
                 v-if="s.label || s.collapsible"
@@ -1078,7 +1078,7 @@ watch(
             </section>
           </div>
 
-          <div v-if="activeLayoutTab.sections.length === 0" class="rounded-8 border border-outline-gray-1 bg-surface-white px-6 py-12 text-center text-sm text-ink-gray-5">
+          <div v-if="activeLayoutTab.sections.length === 0" class="rounded-8 border border-outline-gray-1 bg-surface-base px-6 py-12 text-center text-sm text-ink-gray-5">
             This DocType has no fields defined yet.
             <RouterLink :to="`/doctypes/${doctype}`" class="ml-1 text-ink-gray-9 underline hover:text-ink-gray-7">Add fields in the builder</RouterLink>.
           </div>
@@ -1092,7 +1092,7 @@ watch(
 
       <!-- ============ ACTIVITY (comments + timeline) ============ -->
       <template v-else-if="tab === 'comments'">
-        <div class="rounded-8 border border-outline-gray-1 bg-surface-white">
+        <div class="rounded-8 border border-outline-gray-1 bg-surface-base">
           <div class="space-y-3 border-b border-outline-gray-1 px-4 py-3">
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="mr-1 text-xs font-medium text-ink-gray-5">Tags</span>
@@ -1107,7 +1107,7 @@ watch(
               <input
                 v-model="tagInput"
                 placeholder="Add tag…"
-                class="w-28 rounded-4 border border-outline-gray-2 bg-surface-white px-2 py-1 text-xs text-ink-gray-8 outline-none focus:border-outline-gray-4"
+                class="w-28 rounded-4 border border-outline-gray-2 bg-surface-base px-2 py-1 text-xs text-ink-gray-8 outline-none focus:border-outline-gray-4"
                 :disabled="tagBusy"
                 @keydown.enter.prevent="addDocTag"
               />
@@ -1128,7 +1128,7 @@ watch(
                 v-model="assigneeInput"
                 type="email"
                 placeholder="Assign to email…"
-                class="w-44 rounded-4 border border-outline-gray-2 bg-surface-white px-2 py-1 text-xs text-ink-gray-8 outline-none focus:border-outline-gray-4"
+                class="w-44 rounded-4 border border-outline-gray-2 bg-surface-base px-2 py-1 text-xs text-ink-gray-8 outline-none focus:border-outline-gray-4"
                 :disabled="assignBusy"
                 @keydown.enter.prevent="submitAssignment"
               />
@@ -1142,7 +1142,7 @@ watch(
               v-model="commentText"
               rows="3"
               placeholder="Write a comment…"
-              class="w-full resize-y rounded-6 border border-outline-gray-2 bg-surface-white px-3 py-2 text-sm text-ink-gray-9 outline-none focus:border-outline-gray-4 disabled:opacity-60"
+              class="w-full resize-y rounded-6 border border-outline-gray-2 bg-surface-base px-3 py-2 text-sm text-ink-gray-9 outline-none focus:border-outline-gray-4 disabled:opacity-60"
               :disabled="commentPosting"
               @keydown.ctrl.enter="postComment"
             />
@@ -1199,7 +1199,7 @@ watch(
           </svg>
           Loading versions…
         </div>
-        <div v-else-if="versions.length === 0" class="flex flex-col items-center gap-2 rounded-8 border border-outline-gray-1 bg-surface-white px-6 py-14 text-center">
+        <div v-else-if="versions.length === 0" class="flex flex-col items-center gap-2 rounded-8 border border-outline-gray-1 bg-surface-base px-6 py-14 text-center">
           <div class="flex h-10 w-10 items-center justify-center rounded-8 bg-surface-gray-2 text-ink-gray-6">
             <span class="lucide-history size-5" />
           </div>
@@ -1212,9 +1212,9 @@ watch(
               <span class="mt-1 flex h-6 w-6 items-center justify-center rounded-full bg-surface-gray-2 text-[10px] font-semibold text-ink-gray-7">
                 {{ (v.owner || '?').slice(0, 1).toUpperCase() }}
               </span>
-              <span v-if="i < versions.length - 1" class="mt-1 w-px flex-1 bg-outline-gray-1" />
+              <span v-if="i < versions.length - 1" class="mt-1 w-px flex-1 bg-surface-gray-2" />
             </div>
-            <div class="min-w-0 flex-1 rounded-8 border border-outline-gray-1 bg-surface-white px-3.5 py-2.5">
+            <div class="min-w-0 flex-1 rounded-8 border border-outline-gray-1 bg-surface-base px-3.5 py-2.5">
               <div class="flex flex-wrap items-baseline gap-x-2">
                 <span class="text-sm font-medium text-ink-gray-9">{{ v.owner || 'Unknown' }}</span>
                 <span class="text-xs tabular-nums text-ink-gray-4">{{ formatDateTime(v.creation) }}</span>

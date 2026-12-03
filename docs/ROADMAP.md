@@ -3,7 +3,51 @@
 Remaining work, in execution order. Task numbers match the working task list
 and the gap references in [FRAPPE-COMPAT.md](FRAPPE-COMPAT.md).
 
-Status: ✅ done · 🔄 in progress · ⬜ not started
+Status: ✅ done · 🟡 partial · 🔄 in progress · ⬜ not started
+
+## Where we are (2026-12-03)
+
+- **Desk direction settled**: the rweb Desk is the Vue 3 SPA in `web/`
+  (Reka UI 2.12 headless primitives + vue-sonner + Espresso tokens), served at
+  `/admin` and embedded in the binary. Task #58 is verified end-to-end in the
+  browser. The vendored frappe/frappe frontend stays in `desk/` and remains
+  reachable at `/desk` — it is **no longer the migration target** and nothing
+  should be deleted or repointed without an explicit decision.
+- **Uncommitted at handoff**: all of #58 (web source, rebuilt `web/dist`,
+  `README.md`, `docs/FRAPPE-COMPAT.md`, `docs/ROADMAP.md`, `src/controllers/doctype.rs`,
+  `src/desk.rs`). Last commit: `816e463`.
+- **Known pre-existing failure**: `cargo test` scaffold suite — `UNIQUE
+  constraint failed: users.id` when seeding on the shared `rweb_test.sqlite`,
+  and stale auth insta snapshots missing `csrf_token`. Not caused by the Desk
+  work; fix includes per-test DB isolation + snapshot refresh.
+- **Verification baseline (green)**: smoke 20/20, parity 296/296, variants
+  lite 14/14 · full 14/14 · web 4/4, sizes dist 1461 KB / rweb-web 271 KB.
+
+## Next up (handoff order)
+
+1. **Commit #58** once approved — working tree holds the whole Reka UI switch,
+   the three server/UI fixes and the rebuilt `web/dist`.
+2. **Fix the scaffold `cargo test` suite** — give each test its own DB
+   (seed isolation), then refresh the auth insta snapshots to include
+   `csrf_token`; keep `scripts/smoke.sh` + `scripts/parity.py` as the
+   authoritative green gates meanwhile.
+3. **Desk UI gaps** — Users page and a single-DocType detail page (the only
+   two Desk surfaces still flagged in [FRAPPE-COMPAT.md](FRAPPE-COMPAT.md)),
+   built with the same `web/src/ui` Reka kit.
+4. **Build speed & CI** — #22 fast build profile (lld-link, reduced debuginfo),
+   #23 xtask, #24 sccache + baselines, #25 GitHub Actions (web/lite/full build
+   matrix, smoke + parity on Linux).
+5. **Crate split** — #19 `rweb-core`, #20 `rweb-engine`, #21 `rweb-api` with a
+   thin Loco shell; run the full harness after each split.
+6. **QuickJS depth** — #47 `frappe.db.*` / `frappe.model.*` shims +
+   server-side queries (the remainder of #28).
+7. **Docs & release** — #29 quickstart + compat refresh, Docker image,
+   signed binaries + checksums per platform.
+8. **Parked**: #57 vendored-Desk cutover — only resume by explicit decision.
+
+Every step: run `scripts/smoke.sh`, `scripts/parity.py` (fresh instance),
+`scripts/variants.sh` (lite/full/web) and the UI smoke in a browser before
+calling it done.
 
 Goal: the **entire Frappe feature surface we can reproduce**, implemented in
 Rust on Loco, with protocol-level compatibility (REST, `/api/method`, DocType
@@ -38,16 +82,21 @@ Closed by the parity harness: duplicate autoname → `409 DuplicateEntryError`,
 `{#####}` / `.YYYY.` naming tokens, `frappe.client.set_value(values=…)`,
 `frappe.client.rename_doc` returning the new name.
 
-## Desk UI — vendored Frappe Desk (drop-in frontend)
+## Desk UI — two frontends
+
+Decision (2026-12-03): **the rweb Desk SPA in `web/` is the product Desk**
+(`/admin`). The vendored Frappe Desk stays available at `/desk` as a
+reference/protocol check but is not the migration target; do not delete `web/`
+or repoint `/admin` without an explicit call.
 
 | # | Goal | Scope |
 | --- | --- | --- |
-| 52 | ✅ frappe-ui Desk (superseded) | app shell on `frappe-ui` 1.2 + Espresso tokens; kept at `/admin` only until the vendored Desk passes UI verification |
+| 52 | ✅ frappe-ui Desk (superseded) | app shell on `frappe-ui` 1.2 + Espresso tokens; replaced by #58 |
+| 58 | ✅ Reka UI Desk | `/admin` SPA rebuilt on Reka UI 2.12 headless primitives + vue-sonner; frappe-ui retained only for the Espresso Tailwind preset. Fixed migration gaps: `surface-base` token rename, Dialog `#actions` footer, lowercase `sort_order` round-trip. Verified in-browser (dropdown, dialog, select, checkbox, toasts, timeline) with smoke 20/20, parity 296/296, variants lite/full/web |
 | 53 | ✅ Vendor Frappe frontend source | `desk/` tracks frappe/frappe at pinned commit `ac52f93` (v16 shell / module_sidebars / dock); LICENSE + app source committed, `node_modules` ignored |
 | 54 | ✅ Build with Frappe's own esbuild | bundles emitted to `desk/sites/assets/frappe/dist` (`desk`, `list`, `form`, `controls`, `libs`, …), `assets.json` drives `frappe.boot.assets`; sourcemaps excluded from git |
-| 55 | 🟡 Serve desk.html + boot + assets | `/desk` + `/app` render `frappe/www/desk.html` via minijinja with a v16 boot payload — `workspaces.pages` (Home shell from readable DocTypes), `module_sidebars`, `canonical_shell`, `entity_module`, `module_app`, `home_shell`, `docs` meta bundle; `/assets/*` serves the built tree; login sets `sid`/`csrf_token`/`user_id` cookies so session-expiry check passes. Remaining: land on `/desk` instead of `/admin` in docs/scripts |
-| 56 | ✅ Methods + REST v2 the Desk calls | `/api/method`: `getdoctype`, `getdoc`, `get_docinfo`, `get_desktop_page`, `search_link`, `get_boot_translations`, `get_session_default_values`, `get_current_user_permissions`, `get_recent_tasks`, `savedocs`/`submit`/`cancel` (full hooks + user sync). `/api/v2`: `document/<dt>` (GET/QUERY/POST), `document/<dt>/<name>` (GET/PATCH/PUT/DELETE, plus trailing-slash variants via `Hooks::after_routes` because `db.js` appends `/`), `doctype/<dt>/count`, `doctype/<dt>/meta`, mirrored under `/admin/api/v2` |
-| 57 | 🟡 Browser E2E + remove old SPA | Open `/desk`, confirm Home workspace shortcuts, open a list, open + save a form; fix any further stubs Desk calls. Then delete `web/`, repoint `/admin` (and variants/CI/scripts/`admin.rs`/xtask) to the vendored Desk, and rerun the full harness (parity 296, smoke, cli, ratelimit, variants, memory, sizes, bench) |
+| 55 | 🟡 Serve desk.html + boot + assets | `/desk` + `/app` render `frappe/www/desk.html` via minijinja with a v16 boot payload — `workspaces.pages`, `module_sidebars`, `canonical_shell`, `entity_module`, `module_app`, `home_shell`, `docs` meta bundle; `/assets/*` serves the built tree; login sets `sid`/`csrf_token`/`user_id` cookies so session-expiry check passes. Parking lot: land more Desk stubs only if we resume the vendored path |
+| 57 | ⬜ Vendored-Desk cutover (paused) | Original plan was browser E2E on `/desk`, then delete `web/` and repoint `/admin` to the vendored Desk. **Paused by the #58 decision** — only resume if we explicitly choose the vendored Desk over the Reka SPA. Cleanup already done for the SPA; the cutover steps (variants/CI/scripts/`admin.rs`/xtask repoint) remain written down here if needed |
 
 ## Phase 2 — Accounts & sessions (Frappe framework basics)
 

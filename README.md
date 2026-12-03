@@ -40,12 +40,14 @@ RWEB_DB=data/rweb.db ./target/debug/rweb-cli start
 - **Permissions**: roles, `permlevel` field access, `if_owner`; Administrator and
   System Manager bypass.
 - **Change history** in `tabVersion` (who changed what, when).
-- **Desk UI — Frappe's own.** `desk/` vendors frappe/frappe at a pinned commit
-  (v16 shell/workspace architecture) and builds it with Frappe's esbuild
-  pipeline. `/desk` serves `desk.html` with a v16 `frappe.boot` payload
-  (`workspaces.pages`, `module_sidebars`, `canonical_shell`, `docs`, …) and the
-  REST v2 + `/api/method` endpoints `desk.js`/`db.js`/`form` call. The older
-  frappe-ui SPA remains at `/admin` until it is retired.
+- **Desk UIs.** `/desk` vendors frappe/frappe at a pinned commit (v16
+  shell/workspace architecture) and builds it with Frappe's esbuild pipeline; it
+  serves `desk.html` with a v16 `frappe.boot` payload (`workspaces.pages`,
+  `module_sidebars`, `canonical_shell`, `docs`, …) plus the REST v2 +
+  `/api/method` endpoints `desk.js`/`db.js`/`form` call. `/admin` serves rweb's
+  own Vue 3 desk — headless components on Reka UI (Select, Dialog, DropdownMenu,
+  Checkbox), vue-sonner toasts and the Espresso token set from the frappe-ui
+  Tailwind preset — embedded in the binary.
 - **Real transactions.** The forked `sea-orm-turso` adapter runs a connection pool
   over MVCC (`PRAGMA journal_mode='mvcc'`, `BEGIN CONCURRENT`), flushes on commit,
   and exposes `is_retryable` for write-conflict retries.
@@ -80,7 +82,7 @@ cargo run                       # default full variant
 # or
 ./target/debug/rweb-cli start
 # Desk (Frappe's own frontend): http://localhost:5150/desk
-# Legacy frappe-ui SPA:           http://localhost:5150/admin
+# rweb Desk (Reka UI):            http://localhost:5150/admin
 ```
 
 First boot seeds `admin@example.com` / `admin` (override with
@@ -234,7 +236,7 @@ crates/
 
 desk/                    vendored frappe/frappe frontend (pinned SHA) + esbuild bundles;
                          sites/assets is served at /assets, desk.html at /desk
-web/                     legacy frappe-ui SPA (built into web/dist, served at /admin)
+web/                     rweb Desk SPA (Vue 3 + Reka UI, built into web/dist, served at /admin)
 migration/               SeaORM migrations (framework DB only)
 config/                  Loco YAML config
 docs/                    Frappe compatibility map, stack comparison

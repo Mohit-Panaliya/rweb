@@ -1,13 +1,13 @@
-import { toast as uiToast } from 'frappe-ui'
+import { toast as sonner } from 'vue-sonner'
 
 /**
- * Desk toasts now go through frappe-ui's toast (vue-sonner), so they match
- * Frappe's own apps. The success/error/info/warning surface is kept unchanged
- * for every existing call site.
+ * Desk toasts. Reka UI has no toast primitive, so we use vue-sonner (the same
+ * renderer frappe-ui used) and keep the success/error/info/warning surface
+ * unchanged for every call site.
  */
 export const toast = {
-  success: (message: string) => uiToast.success(message),
-  error: (message: string) => uiToast.error(message),
-  info: (message: string) => uiToast.info(message),
-  warning: (message: string) => uiToast.warning(message),
+  success: (message: string) => sonner.success(message),
+  error: (message: string) => sonner.error(message),
+  info: (message: string) => sonner.info(message),
+  warning: (message: string) => sonner.warning(message),
 }

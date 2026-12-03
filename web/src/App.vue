@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { FrappeUIProvider } from 'frappe-ui'
+import { Toaster } from 'vue-sonner'
 
 const route = useRoute()
 watch(
@@ -15,7 +15,6 @@ watch(
 </script>
 
 <template>
-  <FrappeUIProvider>
-    <RouterView />
-  </FrappeUIProvider>
+  <RouterView />
+  <Toaster position="bottom-right" />
 </template>

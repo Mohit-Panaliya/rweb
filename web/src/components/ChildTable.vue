@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Button } from 'frappe-ui'
+import { Button } from '../ui'
 import DocFieldInput from './DocFieldInput.vue'
 import type { DocField } from '../api'
 import { isLayoutField, isTableField } from '../utils'
@@ -78,7 +78,7 @@ function isReqd(f: DocField) {
 </script>
 
 <template>
-  <div class="rounded-6 border border-outline-gray-1 bg-surface-white">
+  <div class="rounded-6 border border-outline-gray-1 bg-surface-base">
     <div class="flex items-center justify-between gap-2 border-b border-outline-gray-1 bg-surface-gray-1 px-2.5 py-1.5">
       <div class="flex items-center gap-2 text-xs text-ink-gray-5">
         <span class="font-medium text-ink-gray-8">{{ field.label || field.fieldname }}</span>
@@ -107,7 +107,7 @@ function isReqd(f: DocField) {
     <div v-else class="overflow-x-auto">
       <table class="w-full border-collapse text-sm">
         <thead>
-          <tr class="border-b border-outline-gray-1 bg-surface-white text-[10.5px] font-medium uppercase tracking-wide text-ink-gray-5">
+          <tr class="border-b border-outline-gray-1 bg-surface-base text-[10.5px] font-medium uppercase tracking-wide text-ink-gray-5">
             <th class="w-8 px-1.5 py-1.5 text-center font-medium">#</th>
             <th v-for="c in columns" :key="c.fieldname" class="min-w-[130px] px-2 py-1.5 text-left font-medium">
               {{ c.label || c.fieldname }}

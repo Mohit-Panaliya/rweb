@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button, Checkbox } from 'frappe-ui'
+import { Button, Checkbox } from '../ui'
 import { INPUT_CLASS } from './styles'
 import type { DocPerm } from '../api'
 import { ROLES } from '../utils'
@@ -72,11 +72,11 @@ const permlevels = Array.from({ length: 10 }, (_, i) => String(i))
       <span class="mt-0.5 text-ink-blue-7"><span class="lucide-info size-4" /></span>
       <div class="text-sm leading-relaxed text-ink-gray-7">
         <p class="font-medium text-ink-gray-9">No role permissions defined</p>
-        <p>Administrator bypasses permissions. Add a role with <span class="rounded-4 bg-surface-white px-1 font-mono text-xs">All</span> for everyone.</p>
+        <p>Administrator bypasses permissions. Add a role with <span class="rounded-4 bg-surface-base px-1 font-mono text-xs">All</span> for everyone.</p>
       </div>
     </div>
 
-    <div class="overflow-x-auto rounded-8 border border-outline-gray-1 bg-surface-white">
+    <div class="overflow-x-auto rounded-8 border border-outline-gray-1 bg-surface-base">
       <table class="w-full border-collapse text-sm">
         <thead>
           <tr class="border-b border-outline-gray-1 bg-surface-gray-1 text-xs text-ink-gray-5">
@@ -119,7 +119,7 @@ const permlevels = Array.from({ length: 10 }, (_, i) => String(i))
             <td class="px-2 py-1.5 text-center">
               <select
                 :value="String(p.permlevel ?? 0)"
-                class="h-7 w-[60px] rounded-4 border border-outline-gray-2 bg-surface-white px-1 text-center text-xs text-ink-gray-8 outline-none focus:border-outline-gray-4"
+                class="h-7 w-[60px] rounded-4 border border-outline-gray-2 bg-surface-base px-1 text-center text-xs text-ink-gray-8 outline-none focus:border-outline-gray-4"
                 @change="update(idx, { permlevel: Number(($event.target as HTMLSelectElement).value) })"
               >
                 <option v-for="l in permlevels" :key="l" :value="l">{{ l }}</option>

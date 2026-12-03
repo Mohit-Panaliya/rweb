@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Button, Dialog } from 'frappe-ui'
+import { Button, Dialog } from '../ui'
 import CheckBox from './CheckBox.vue'
 import SelectInput from './SelectInput.vue'
 import TextInput from './TextInput.vue'

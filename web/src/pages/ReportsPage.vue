@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Button } from 'frappe-ui'
+import { Button } from '../ui'
 import { ApiError, listDocs, runReport, type Doc, type ReportRun } from '../api'
 import { paths } from '../router'
 
@@ -55,7 +55,7 @@ onMounted(loadReports)
 
 <template>
   <div class="flex h-[calc(100vh-3rem)] flex-col">
-    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-outline-gray-1 bg-surface-white px-4">
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-outline-gray-1 bg-surface-base px-4">
       <span class="lucide-table-2 size-4 text-ink-gray-5" />
       <h1 class="text-base font-medium text-ink-gray-9">Reports</h1>
       <span v-if="run" class="text-sm text-ink-gray-4">{{ run.result.length }} rows</span>
@@ -76,7 +76,7 @@ onMounted(loadReports)
           v-for="report in reports"
           :key="report.name"
           class="block w-full px-3 py-1.5 text-left text-sm transition-colors"
-          :class="report.name === selected ? 'bg-surface-white font-medium text-ink-gray-9' : 'text-ink-gray-7 hover:bg-surface-gray-2 hover:text-ink-gray-9'"
+          :class="report.name === selected ? 'bg-surface-base font-medium text-ink-gray-9' : 'text-ink-gray-7 hover:bg-surface-gray-2 hover:text-ink-gray-9'"
           @click="report.name && runSelected(report.name)"
         >
           {{ report.name }}
@@ -87,7 +87,7 @@ onMounted(loadReports)
         <p v-if="error" class="mb-3 rounded-6 border border-outline-red-2 bg-surface-red-1 px-3 py-2 text-sm text-ink-red-7">{{ error }}</p>
         <p v-if="current && current.ref_doctype" class="mb-2 text-xs text-ink-gray-4">Source: {{ current.ref_doctype }}</p>
 
-        <div v-if="run" class="overflow-auto rounded-8 border border-outline-gray-1 bg-surface-white">
+        <div v-if="run" class="overflow-auto rounded-8 border border-outline-gray-1 bg-surface-base">
           <table class="min-w-full border-collapse text-sm">
             <thead class="sticky top-0 bg-surface-gray-1">
               <tr>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import PageHeader from '../components/PageHeader.vue'
-import { Button, TextInput } from 'frappe-ui'
+import { Button, TextInput } from '../ui'
 import StatusPill from '../components/StatusPill.vue'
 import {
   ApiError,
@@ -86,7 +86,7 @@ onMounted(loadSessions)
 
     <div class="mx-auto w-full max-w-3xl space-y-4 px-6 py-5">
       <!-- Profile -->
-      <section class="rounded-8 border border-outline-gray-1 bg-surface-white p-5">
+      <section class="rounded-8 border border-outline-gray-1 bg-surface-base p-5">
         <div class="flex items-center gap-2">
           <span class="lucide-user size-4 text-ink-gray-5" />
           <h2 class="text-base font-medium text-ink-gray-9">Profile</h2>
@@ -105,7 +105,7 @@ onMounted(loadSessions)
       </section>
 
       <!-- Password -->
-      <section class="rounded-8 border border-outline-gray-1 bg-surface-white p-5">
+      <section class="rounded-8 border border-outline-gray-1 bg-surface-base p-5">
         <div class="flex items-center gap-2">
           <span class="lucide-lock size-4 text-ink-gray-5" />
           <h2 class="text-base font-medium text-ink-gray-9">Change password</h2>
@@ -143,7 +143,7 @@ onMounted(loadSessions)
       </section>
 
       <!-- Sessions -->
-      <section class="rounded-8 border border-outline-gray-1 bg-surface-white">
+      <section class="rounded-8 border border-outline-gray-1 bg-surface-base">
         <div class="flex items-center justify-between border-b border-outline-gray-1 px-5 py-3">
           <div class="flex items-center gap-2">
             <span class="lucide-history size-4 text-ink-gray-5" />
@@ -167,7 +167,7 @@ onMounted(loadSessions)
       </section>
 
       <!-- API keys -->
-      <section class="rounded-8 border border-outline-gray-1 bg-surface-white p-5">
+      <section class="rounded-8 border border-outline-gray-1 bg-surface-base p-5">
         <div class="flex items-center gap-2">
           <span class="lucide-key-round size-4 text-ink-gray-5" />
           <h2 class="text-base font-medium text-ink-gray-9">API access</h2>

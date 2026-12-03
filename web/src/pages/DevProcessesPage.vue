@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import PageHeader from '../components/PageHeader.vue'
-import { Button, TextInput } from 'frappe-ui'
+import { Button, TextInput } from '../ui'
 import StatusPill from '../components/StatusPill.vue'
 import {
   ApiError,
@@ -143,7 +143,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
     </PageHeader>
 
     <div class="mx-auto w-full max-w-[1400px] space-y-4 px-6 py-5">
-      <div v-if="unavailable" class="rounded-8 border border-outline-gray-1 bg-surface-white px-6 py-10 text-center">
+      <div v-if="unavailable" class="rounded-8 border border-outline-gray-1 bg-surface-base px-6 py-10 text-center">
         <div class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-surface-red-1 text-ink-red-7">
           <span class="lucide-triangle-alert size-5" />
         </div>
@@ -155,7 +155,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
       <template v-else>
         <!-- Start form -->
         <form
-          class="flex flex-col gap-3 rounded-8 border border-outline-gray-1 bg-surface-white p-4  md:flex-row md:items-end"
+          class="flex flex-col gap-3 rounded-8 border border-outline-gray-1 bg-surface-base p-4  md:flex-row md:items-end"
           @submit.prevent="start"
         >
           <div class="md:w-40">
@@ -171,7 +171,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
         </form>
 
         <!-- List -->
-        <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-white ">
+        <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-base ">
           <div v-if="loading" class="px-4 py-10 text-center text-[12.5px] text-ink-gray-5">Loading processes…</div>
           <div v-else-if="rows.length === 0" class="flex flex-col items-center gap-2 px-6 py-12 text-center">
             <div class="flex h-10 w-10 items-center justify-center rounded-8 bg-surface-gray-2 text-ink-gray-7">

@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { paths } from '../router'
-import { Button } from 'frappe-ui'
+import { Button } from '../ui'
 import CheckBox from './CheckBox.vue'
 import DocFieldEditor from './DocFieldEditor.vue'
 import DocPermGrid from './DocPermGrid.vue'
@@ -45,7 +45,7 @@ function blankDocType(): DocType {
     title_field: '',
     search_fields: '',
     sort_field: 'modified',
-    sort_order: 'DESC',
+    sort_order: 'desc',
     allow_rename: 0,
     track_changes: 1,
     custom: 1,
@@ -188,8 +188,8 @@ const autonameOptions = [
   { value: 'field:fieldname', label: 'By field: field:fieldname' },
 ]
 const sortOrderOptions = [
-  { value: 'ASC', label: 'Ascending' },
-  { value: 'DESC', label: 'Descending' },
+  { value: 'asc', label: 'Ascending' },
+  { value: 'desc', label: 'Descending' },
 ]
 const namingSeriesEnabled = computed(() => (dt.autoname || '') === 'naming_series')
 
@@ -395,7 +395,7 @@ watch(
             <Button theme="gray" variant="solid" size="sm" icon-left="lucide-plus" label="Add Field" @click="openAdd" />
           </div>
 
-          <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-white">
+          <div class="overflow-hidden rounded-8 border border-outline-gray-1 bg-surface-base">
             <div v-if="dt.fields.length === 0" class="flex flex-col items-center gap-2 px-6 py-14 text-center">
               <div class="flex h-10 w-10 items-center justify-center rounded-8 bg-surface-blue-1 text-ink-blue-7">
                 <span class="lucide-sliders-horizontal size-5" />
@@ -435,7 +435,7 @@ watch(
                     <td colspan="5" class="px-3 py-1.5">
                       <div class="flex items-center gap-2 text-[11.5px] text-ink-gray-7">
                         <span class="text-ink-gray-4">{{ layoutIcon(f.fieldtype) }}</span>
-                        <span class="rounded bg-surface-white px-1.5 py-0.5 font-medium ring-1 ring-outline-gray-2">{{ f.fieldtype }}</span>
+                        <span class="rounded bg-surface-base px-1.5 py-0.5 font-medium ring-1 ring-outline-gray-2">{{ f.fieldtype }}</span>
                         <span class="font-medium">{{ f.label || f.fieldname }}</span>
                         <span class="font-mono text-[10.5px] text-ink-gray-4">{{ f.fieldname }}</span>
                       </div>
@@ -514,7 +514,7 @@ watch(
 
         <!-- ================= SETTINGS ================= -->
         <section v-show="tab === 'settings'" class="layout-tab-panel max-w-[760px]">
-          <div class="rounded-8 border border-outline-gray-1 bg-surface-white">
+          <div class="rounded-8 border border-outline-gray-1 bg-surface-base">
             <div class="border-b border-outline-gray-1 px-4 py-2.5">
               <h2 class="text-[13px] font-semibold text-ink-gray-9">General</h2>
             </div>

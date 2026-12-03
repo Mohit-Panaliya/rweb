@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Checkbox } from 'frappe-ui'
+import { Checkbox } from '../ui'
 
 const props = defineProps<{
   modelValue: boolean | number | string | null | undefined

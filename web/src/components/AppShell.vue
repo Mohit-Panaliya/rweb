@@ -10,7 +10,7 @@ import {
   SidebarItem,
   SidebarSection,
   TextInput,
-} from 'frappe-ui'
+} from '../ui'
 import { auth, clearToken, setUser, userInitials } from '../auth'
 import { clearStore, store } from '../store'
 import { paths } from '../router'
@@ -230,7 +230,7 @@ onMounted(async () => {
 
     <div class="flex min-w-0 flex-1 flex-col">
       <!-- Top bar -->
-      <header class="sticky top-0 z-40 flex h-12 shrink-0 items-center gap-3 border-b border-outline-gray-1 bg-surface-white px-4">
+      <header class="sticky top-0 z-40 flex h-12 shrink-0 items-center gap-3 border-b border-outline-gray-1 bg-surface-base px-4">
         <div class="relative w-full max-w-[420px]">
           <TextInput
             v-model="doctypeQuery"
@@ -248,7 +248,7 @@ onMounted(async () => {
 
           <div
             v-if="showSearchResults && doctypeQuery.trim()"
-            class="absolute left-0 top-9 z-50 max-h-[420px] w-full overflow-y-auto rounded-6 border border-outline-gray-1 bg-surface-white py-1 shadow-lg"
+            class="absolute left-0 top-9 z-50 max-h-[420px] w-full overflow-y-auto rounded-6 border border-outline-gray-1 bg-surface-base py-1 shadow-lg"
           >
             <div v-if="searchResults.length" class="px-3 pb-0.5 pt-1 text-xs text-ink-gray-5">DocTypes</div>
             <button

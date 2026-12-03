@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
-import { Button } from 'frappe-ui'
+import { Button } from '../ui'
 
 const router = useRouter()
 </script>

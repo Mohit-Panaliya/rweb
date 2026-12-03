@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Select } from 'frappe-ui'
+import { Select } from '../ui'
 
 const props = withDefaults(
   defineProps<{

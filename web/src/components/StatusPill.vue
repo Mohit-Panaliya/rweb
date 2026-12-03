@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Badge } from 'frappe-ui'
+import { Badge } from '../ui'
 
 const props = withDefaults(
   defineProps<{

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
-import { Button } from 'frappe-ui'
+import { Button } from '../ui'
 import PageHeader from '../components/PageHeader.vue'
 
 defineProps<{ title: string; subtitle?: string }>()
@@ -11,7 +11,7 @@ const router = useRouter()
   <div>
     <PageHeader :title="title" :subtitle="subtitle" />
     <div class="mx-auto w-full max-w-[1400px] px-6 py-5">
-      <div class="flex flex-col items-center gap-3 rounded-8 border border-dashed border-outline-gray-2 bg-surface-white px-6 py-16 text-center">
+      <div class="flex flex-col items-center gap-3 rounded-8 border border-dashed border-outline-gray-2 bg-surface-base px-6 py-16 text-center">
         <div class="flex h-11 w-11 items-center justify-center rounded-8 bg-surface-gray-2 text-ink-gray-5">
           <span class="lucide-server size-5" />
         </div>

@@ -149,7 +149,7 @@ async function onPickFile(ev: Event) {
     <span class="relative inline-flex h-4 w-4 items-center justify-center">
       <input
         type="checkbox"
-        class="peer h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-outline-gray-2 bg-surface-white transition-colors checked:border-surface-gray-9 checked:bg-surface-gray-9 disabled:cursor-not-allowed"
+        class="peer h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-outline-gray-2 bg-surface-base transition-colors checked:border-surface-gray-9 checked:bg-surface-gray-9 disabled:cursor-not-allowed"
         :checked="isChecked"
         :disabled="disabled"
         @change="onCheckbox"
@@ -234,7 +234,7 @@ async function onPickFile(ev: Event) {
   <div v-else-if="type === 'Color'" class="flex items-center gap-2">
     <input
       type="color"
-      class="h-7 w-9 cursor-pointer rounded-6 border border-outline-gray-2 bg-surface-white p-0.5"
+      class="h-7 w-9 cursor-pointer rounded-6 border border-outline-gray-2 bg-surface-base p-0.5"
       :value="colorValue"
       :disabled="disabled"
       @input="onColor"
@@ -288,7 +288,7 @@ async function onPickFile(ev: Event) {
     </a>
     <button
       type="button"
-      class="shrink-0 rounded-6 border border-outline-gray-2 bg-surface-white px-2 py-1 text-[12px] text-ink-gray-7 transition-colors hover:border-outline-gray-4 hover:text-ink-gray-9 disabled:cursor-not-allowed disabled:opacity-60"
+      class="shrink-0 rounded-6 border border-outline-gray-2 bg-surface-base px-2 py-1 text-[12px] text-ink-gray-7 transition-colors hover:border-outline-gray-4 hover:text-ink-gray-9 disabled:cursor-not-allowed disabled:opacity-60"
       :disabled="disabled || uploading"
       @click="filePicker?.click()"
     >

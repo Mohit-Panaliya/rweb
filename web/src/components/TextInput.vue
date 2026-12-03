@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TextInput } from 'frappe-ui'
+import { TextInput as UiTextInput } from '../ui'
 
 withDefaults(
   defineProps<{
@@ -20,11 +20,11 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'enter
 </script>
 
 <template>
-  <TextInput
+  <UiTextInput
     size="sm"
     variant="outline"
     :model-value="modelValue"
-    :type="type as any"
+    :type="type"
     :placeholder="placeholder"
     :disabled="disabled"
     :readonly="readonly"
