@@ -7,6 +7,9 @@ Status: ✅ done · 🟡 partial · 🔄 in progress · ⬜ not started
 
 ## Where we are (2026-12-03)
 
+> Full session handoff — session log, architecture, exact run/verify commands,
+> guardrails, quality rating — lives in [HANDOFF.md](HANDOFF.md).
+
 - **Desk direction settled**: the rweb Desk is the Vue 3 SPA in `web/`
   (Reka UI 2.12 headless primitives + vue-sonner + Espresso tokens), served at
   `/admin` and embedded in the binary. Task #58 is verified end-to-end in the

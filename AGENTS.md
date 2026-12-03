@@ -8,6 +8,9 @@ infrastructure by hand.**
 
 ## Project context (rweb) — read this first
 
+Full session handoff (state, session log, architecture, commands, guardrails,
+quality rating): **[docs/HANDOFF.md](docs/HANDOFF.md)**.
+
 rweb is a **Frappe replica on Rust + Loco + Turso** (MVCC): zero-recompile
 DocType changes, a single binary, and a drop-in Frappe API (REST v1/v2,
 `/api/method`, DocType JSON, `tab<DocType>` tables). Python/Redis/MariaDB never
