@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/logo-dark.svg">
+    <img src="docs/public/logo-light.svg" width="220" alt="rweb — a Frappe-compatible web framework in Rust">
+  </picture>
+</p>
+
 # rweb
 
 rweb is a **web application framework** — a Frappe-compatible one — in Rust on
@@ -35,7 +42,7 @@ RWEB_DB=data/rweb.db ./target/debug/rweb-cli start
 
 Open http://localhost:5150/admin and sign in with `admin@example.com` / `admin`.
 Install prerequisites, create your first DocType, call the API, run the test
-harness and fix common issues: **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)**.
+harness and fix common issues: **[docs/getting-started.md](docs/getting-started.md)**.
 
 ## Editions
 
@@ -91,11 +98,11 @@ sizing guidance, before the database. rweb is one process and one file:
 | Frappe bench (min workers) | 6–7 | ~400 MB + MariaDB | tens of seconds |
 
 Measured on this machine with [`scripts/measure.sh`](scripts/measure.sh); full
-method, caveats and sources in [docs/STACK-COMPARISON.md](docs/STACK-COMPARISON.md).
+method, caveats and sources in [docs/stack-comparison.md](docs/stack-comparison.md).
 
 Feature-by-feature coverage versus Frappe — DocType engine, sessions, users,
 cache, jobs, email, files, reports, hooks — with the task that closes each gap
-lives in [docs/FRAPPE-COMPAT.md](docs/FRAPPE-COMPAT.md).
+lives in [docs/frappe-compat.md](docs/frappe-compat.md).
 
 ## Running
 
@@ -285,17 +292,25 @@ bash scripts/bench.sh       # boot, schema create, insert throughput, list laten
 ```
 
 Ports, prerequisites and the exact server recipe per script live in
-[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md#6-verify-a-change).
+[docs/getting-started.md](docs/getting-started.md#6-verify-a-change).
 
 ## Documentation
 
+A rendered docs site with search and dark mode is built from `docs/` with
+[VitePress](docs/.vitepress/config.mts) and published to GitHub Pages by
+`.github/workflows/docs.yml`; preview it locally with `npm install && npm run
+docs:dev` inside `docs/`.
+
 | Doc | What it covers |
 | --- | --- |
-| [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) | prerequisites, install/build/run, first DocType, API auth, verification, troubleshooting |
-| [docs/HANDOFF.md](docs/HANDOFF.md) | current state, session log, architecture map, exact commands, guardrails, quality rating |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | remaining work in execution order, each item tied to the compat matrix |
-| [docs/FRAPPE-COMPAT.md](docs/FRAPPE-COMPAT.md) | feature-by-feature coverage versus Frappe and the task that closes each gap |
-| [docs/STACK-COMPARISON.md](docs/STACK-COMPARISON.md) | rweb vs. a Frappe bench vs. Node/Express: processes, memory, boot |
+| [docs/index.md](docs/index.md) | docs home: what rweb is, feature tour, map of the rest |
+| [docs/getting-started.md](docs/getting-started.md) | prerequisites, install/build/run, first DocType, API auth, verification, troubleshooting |
+| [docs/architecture.md](docs/architecture.md) | one-process big picture, two databases, DocType lifecycle, source map, editions |
+| [docs/api.md](docs/api.md) | complete HTTP API: auth, health, DocType metadata, documents, methods, REST v2, files, realtime |
+| [docs/handoff.md](docs/handoff.md) | current state, session log, architecture map, exact commands, guardrails, quality rating |
+| [docs/roadmap.md](docs/roadmap.md) | remaining work in execution order, each item tied to the compat matrix |
+| [docs/frappe-compat.md](docs/frappe-compat.md) | feature-by-feature coverage versus Frappe and the task that closes each gap |
+| [docs/stack-comparison.md](docs/stack-comparison.md) | rweb vs. a Frappe bench vs. Node/Express: processes, memory, boot |
 
 ## Design decisions
 

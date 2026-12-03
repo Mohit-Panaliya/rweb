@@ -1,0 +1,114 @@
+# Architecture
+
+rweb is one process with two storage layers and two frontends. Everything a
+DocType needs — validation, permissions, versions, REST, timeline, search — is
+provided by the engine, so application work is metadata plus optional hooks.
+
+## The big picture
+
+```
+browser ──HTTP──▶ rweb-cli (one process)
+                    ├─ /admin   rweb Desk SPA (embedded web/dist)
+                    ├─ /desk    vendored Frappe frontend (reference)
+                    ├─ /api     auth · doctype · resource · method · files · events
+                    └─ /api/v2  document API used by the Desk
+
+                  engine:    doctype · document_service · permissions · naming
+                             schema_migrations · workflow · scripts
+                  services:  cache · scheduler · queue · mail · search · SSE
+                             Typst PDF · audit · rate limiting
+
+                  Loco SeaORM DB                Turso file (MVCC)
+                  users / auth / sessions       tab<DocType>, tabSeries, tabSingles, tabVersion
+```
+
+## Two databases, never crossed silently
+
+- **Loco `ctx.db` (SeaORM/SQLite)** holds framework state: users, auth,
+  sessions. Migrations live in `migration/`.
+- **Turso** holds user data. DocType tables are created and altered at runtime
+  by raw SQL; SeaORM is not in the hot path. The adapter
+  ([`crates/sea-orm-turso`](https://github.com/Mohit-Panaliya/rweb/blob/main/crates/sea-orm-turso))
+  adds MVCC (`PRAGMA journal_mode='mvcc'`, `BEGIN CONCURRENT`), a connection
+  pool, and an `is_retryable` hint used to retry write conflicts.
+
+## DocType lifecycle
+
+1. `POST /api/doctype` validates the DocType JSON (fields, permissions,
+   naming, `istable`, `sort_order`, …) in
+   [`src/doctype.rs`](https://github.com/Mohit-Panaliya/rweb/blob/main/src/doctype.rs).
+2. The engine creates or alters `tab<DocType>` with the standard columns
+   (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`)
+   and busts the metadata cache — no restart.
+3. Reads and writes go through
+   [`src/document_service.rs`](https://github.com/Mohit-Panaliya/rweb/blob/main/src/document_service.rs):
+   coercion and validation, autoname/naming series, lifecycle transitions
+   (submit/cancel/amend), version rows, and hook dispatch.
+4. Type drift is migrated online by
+   [`src/schema_migrations.rs`](https://github.com/Mohit-Panaliya/rweb/blob/main/src/schema_migrations.rs):
+   batched background backfill with progress and crash resume; the physical
+   table is never rebuilt.
+
+## Request path
+
+Every controller starts with `use loco_rs::prelude::*;` and receives
+`AppContext` (`ctx.db`, `ctx.cache`, `ctx.queue_provider`, …). Routes are
+registered in [`src/app.rs`](https://github.com/Mohit-Panaliya/rweb/blob/main/src/app.rs).
+REST v2 trailing-slash variants are added in `Hooks::after_routes` because the
+vendored Desk's `db.js` appends `/` and plain duplicate routes panic inside
+axum.
+
+## Source map
+
+| Area | Where |
+| --- | --- |
+| DocType model and validation | `src/doctype.rs` |
+| CRUD, hooks, versions, lifecycle | `src/document_service.rs` |
+| Permissions (role, permlevel, if_owner), shares, user permissions | `src/permissions.rs`, `src/shares.rs`, `src/user_permissions.rs` |
+| naming / naming series | `src/naming.rs` |
+| Dynamic schema changes | `src/schema_migrations.rs` |
+| Auth, sessions, API keys | `src/controllers/auth.rs`, `src/sessions.rs`, `src/api_keys.rs`, `src/authz.rs` |
+| REST v1/v2, methods, files | `src/controllers/` |
+| Cache, scheduler, queue, workers, mail | `src/cache.rs`, `src/scheduler.rs`, `src/workers/`, `src/mail.rs` |
+| Realtime SSE | `src/realtime.rs` |
+| Search, saved filters, workflow | `src/search.rs`, `src/workflow.rs` |
+| Print/PDF (Typst) | `src/pdf.rs` |
+| Server scripts (QuickJS) | `src/scripts.rs` |
+| Audit, rate limiting, metrics | `src/audit.rs`, `src/rate_limit.rs`, `src/metrics.rs` |
+| Desk embedding (`include_dir!`) | `src/admin.rs` |
+| Vendored Desk boot payload | `src/desk.rs` |
+
+## The Desk
+
+The product UI is the Vue 3 SPA in `web/`: Vue Router under the `/admin/`
+base, pages for DocType list/builder, record list/form, reports, settings and
+dev processes, and a headless component kit in `web/src/ui/` built on Reka UI
+2.12 plus vue-sonner toasts and the Espresso token set from the frappe-ui
+Tailwind preset. `npm run build` emits `web/dist`, which
+[`src/admin.rs`](https://github.com/Mohit-Panaliya/rweb/blob/main/src/admin.rs)
+embeds in the binary — so a UI change needs `vite build` **and** a cargo
+rebuild.
+
+The vendored Frappe frontend under `desk/` (pinned commit in
+`desk/FRAPPE_SHA`) is still served at `/desk` as a protocol reference; it is not
+the migration target.
+
+## Editions
+
+| Edition | Build | Contents |
+| --- | --- | --- |
+| full | `cargo build` | engine, API, Desk, scheduler/queue, dev process supervisor |
+| lite | `cargo build --no-default-features --features lite` | CRUD + Desk + API; no background services |
+| web | `cargo build -p rweb-web --profile tiny` | static host with SPA fallback; no DB, no tokio |
+
+DocTypes and data are runtime state, so switching editions never requires a
+rebuild of user content.
+
+## Extension points
+
+- **Desk-driven model changes** — DocTypes, fields, permissions and naming are
+  data; no Rust needed.
+- **Server Script** — QuickJS for DocType Event and API hooks
+  (before/after insert/save/submit/cancel, on_trash).
+- **Hooks and workers** — Rust `before_*`/`after_*` hook dispatch and Loco
+  workers for deeper integration.

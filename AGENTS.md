@@ -9,7 +9,7 @@ infrastructure by hand.**
 ## Project context (rweb) — read this first
 
 Full session handoff (state, session log, architecture, commands, guardrails,
-quality rating): **[docs/HANDOFF.md](docs/HANDOFF.md)**.
+quality rating): **[docs/handoff.md](docs/handoff.md)**.
 
 rweb is a **Frappe replica on Rust + Loco + Turso** (MVCC): zero-recompile
 DocType changes, a single binary, and a drop-in Frappe API (REST v1/v2,
@@ -26,7 +26,8 @@ desk/                 # vendored frappe/frappe frontend (pinned), served at /des
 src/desk.rs           # boot payload + meta for the vendored Desk
 src/admin.rs          # embeds web/dist via include_dir! — rebuild after `vite build`
 scripts/              # smoke.sh, parity.py, variants.sh, cli.sh, sizes.sh, memory.sh, bench.sh
-docs/                 # GETTING-STARTED (install/run), HANDOFF (session state), ROADMAP, FRAPPE-COMPAT
+docs/                 # VitePress docs site: getting-started, architecture, api, handoff,
+                      # roadmap, frappe-compat, stack-comparison (deployed to GitHub Pages)
 ```
 
 Decisions in force:
@@ -34,7 +35,7 @@ Decisions in force:
 - **The Desk is `web/` at `/admin`** (Reka UI kit, Espresso tokens from the
   frappe-ui Tailwind preset). `desk/` + `/desk` stays as a protocol reference;
   it is not the migration target and must not replace `web/` without an
-  explicit call. See "Where we are" in [docs/ROADMAP.md](docs/ROADMAP.md) for
+  explicit call. See "Where we are" in [docs/roadmap.md](docs/roadmap.md) for
   the live state and the ordered next steps.
 - frappe-ui is kept **only** for its Tailwind preset + `style.css`. UI
   primitives are Reka UI; tokens are `surface-base` (not `surface-white`),

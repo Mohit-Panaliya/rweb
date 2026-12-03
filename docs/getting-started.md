@@ -101,7 +101,7 @@ curl -s -b /tmp/rweb.cookies \
 ```
 
 JWT (`Authorization: Bearer <token>`) is accepted without the CSRF header.
-Full endpoint list: [../README.md](../README.md#http-api).
+Full endpoint list: [README.md](https://github.com/Mohit-Panaliya/rweb/blob/main/README.md#http-api).
 
 ## 5. Editions (one codebase)
 
@@ -145,7 +145,7 @@ use a Select, trigger a success toast — no console errors.
 > Known issue: the scaffold `cargo test` suite is currently red — tests share
 > `rweb_test.sqlite` (seeding trips `UNIQUE users.id`) and auth insta snapshots
 > predate `csrf_token`. Treat `smoke.sh` + `parity.py` as the green gates until
-> it is fixed (tracked in [ROADMAP.md](ROADMAP.md)).
+> it is fixed (tracked in [roadmap.md](roadmap.md)).
 
 ## 7. Development loop
 
@@ -172,7 +172,7 @@ RWEB_DB_EXPERIMENTAL_VACUUM=1 ./target/debug/rweb-cli task db:vacuum
 ```
 
 Stop the server before backup/vacuum. Full environment table:
-[../README.md](../README.md#environment).
+[README.md](https://github.com/Mohit-Panaliya/rweb/blob/main/README.md#environment).
 
 ## 9. Troubleshooting
 
@@ -186,5 +186,5 @@ Stop the server before backup/vacuum. Full environment table:
 | Process won't die on 5150 | `PORT=...` another port, or kill the stale `rweb-cli` / `rweb-web` |
 | `cargo test` fails on `users.id` | known scaffold isolation issue, not your change |
 
-Next: [HANDOFF.md](HANDOFF.md) for the session state and
-[ROADMAP.md](ROADMAP.md) for what comes next.
+Next: [handoff.md](handoff.md) for the session state and
+[roadmap.md](roadmap.md) for what comes next.

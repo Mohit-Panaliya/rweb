@@ -32,3 +32,8 @@ desk/**/node_modules
 desk/sites/apps.txt
 mail-outbox/
 desk/sites/assets/frappe/dist/**/*.map
+
+# Docs site (VitePress)
+docs/node_modules
+docs/.vitepress/cache
+docs/.vitepress/dist

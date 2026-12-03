@@ -1,14 +1,14 @@
 # Roadmap
 
 Remaining work, in execution order. Task numbers match the working task list
-and the gap references in [FRAPPE-COMPAT.md](FRAPPE-COMPAT.md).
+and the gap references in [frappe-compat.md](frappe-compat.md).
 
 Status: ✅ done · 🟡 partial · 🔄 in progress · ⬜ not started
 
 ## Where we are (2026-12-03)
 
 > Full session handoff — session log, architecture, exact run/verify commands,
-> guardrails, quality rating — lives in [HANDOFF.md](HANDOFF.md).
+> guardrails, quality rating — lives in [handoff.md](handoff.md).
 
 - **Desk direction settled**: the rweb Desk is the Vue 3 SPA in `web/`
   (Reka UI 2.12 headless primitives + vue-sonner + Espresso tokens), served at
@@ -17,7 +17,7 @@ Status: ✅ done · 🟡 partial · 🔄 in progress · ⬜ not started
   reachable at `/desk` — it is **no longer the migration target** and nothing
   should be deleted or repointed without an explicit decision.
 - **Uncommitted at handoff**: all of #58 (web source, rebuilt `web/dist`,
-  `README.md`, `docs/FRAPPE-COMPAT.md`, `docs/ROADMAP.md`, `src/controllers/doctype.rs`,
+  `README.md`, `docs/frappe-compat.md`, `docs/roadmap.md`, `src/controllers/doctype.rs`,
   `src/desk.rs`). Last commit: `816e463`.
 - **Known pre-existing failure**: `cargo test` scaffold suite — `UNIQUE
   constraint failed: users.id` when seeding on the shared `rweb_test.sqlite`,
@@ -35,7 +35,7 @@ Status: ✅ done · 🟡 partial · 🔄 in progress · ⬜ not started
    `csrf_token`; keep `scripts/smoke.sh` + `scripts/parity.py` as the
    authoritative green gates meanwhile.
 3. **Desk UI gaps** — Users page and a single-DocType detail page (the only
-   two Desk surfaces still flagged in [FRAPPE-COMPAT.md](FRAPPE-COMPAT.md)),
+   two Desk surfaces still flagged in [frappe-compat.md](frappe-compat.md)),
    built with the same `web/src/ui` Reka kit.
 4. **Build speed & CI** — #23 xtask workflows, #24 sccache + measured build
    baselines (fast link profile already landed: rust-lld + debug-info
@@ -162,7 +162,7 @@ schema changes last.
 
 | # | Goal | Scope |
 | --- | --- | --- |
-| 29 | 🟡 Docs: quickstart + compat matrix refresh | Quickstart/install guide landed ([GETTING-STARTED.md](GETTING-STARTED.md)); remaining: Docker image, release notes, compat-matrix refresh |
+| 29 | 🟡 Docs: quickstart + compat matrix refresh | Quickstart/install guide landed ([getting-started.md](getting-started.md)) and the docs are now a VitePress site ([config](https://github.com/Mohit-Panaliya/rweb/blob/main/docs/.vitepress/config.mts), local search, dark mode) deployed to GitHub Pages by `.github/workflows/docs.yml`; remaining: Docker image, release notes, compat-matrix refresh |
 | — | ⬜ Release matrix | signed binaries per platform, checksums |
 
 ## Non-goals

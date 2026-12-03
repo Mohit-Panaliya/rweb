@@ -1,8 +1,8 @@
 # Handoff — rweb state as of 2026-12-03
 
 Self-contained context for the next agent. Read this, then
-[ROADMAP.md](ROADMAP.md) ("Where we are", "Next up") and the project section
-of [../AGENTS.md](../AGENTS.md). Development is intentionally paused here;
+[roadmap.md](roadmap.md) ("Where we are", "Next up") and the project section
+of [AGENTS.md](https://github.com/Mohit-Panaliya/rweb/blob/main/AGENTS.md). Development is intentionally paused here;
 nothing in the working tree is half-finished.
 
 ## 1. What rweb is
@@ -59,14 +59,14 @@ were not rewritten. Fix = per-test DB isolation + deliberate snapshot refresh.
    - `bg-surface-white` → `bg-surface-base` across 22 files (frappe-ui 1.2
      removed the token; dialogs had no backdrop and pages looked transparent).
    - Two invalid `bg-outline-*` usages → `bg-surface-gray-2` / `surface-gray-3`.
-   - [web/src/ui/Dialog.vue](../web/src/ui/Dialog.vue) lacked the `#actions`
+   - [web/src/ui/Dialog.vue](https://github.com/Mohit-Panaliya/rweb/blob/main/web/src/ui/Dialog.vue) lacked the `#actions`
      slot → dialogs rendered without footer buttons. Added the slot region.
    - DocType save failed with `sort_order must be 'asc' or 'desc'` (UI sent
      `ASC`/`DESC`). Fixed three ways: lowercase values in
-     [web/src/components/DocTypeBuilder.vue](../web/src/components/DocTypeBuilder.vue),
-     server-side normalization in [src/controllers/doctype.rs](../src/controllers/doctype.rs)
+     [web/src/components/DocTypeBuilder.vue](https://github.com/Mohit-Panaliya/rweb/blob/main/web/src/components/DocTypeBuilder.vue),
+     server-side normalization in [src/controllers/doctype.rs](https://github.com/Mohit-Panaliya/rweb/blob/main/src/controllers/doctype.rs)
      (`dt.sort_order = dt.sort_order.trim().to_ascii_lowercase()`), and the
-     in-memory meta default `desc` in [src/desk.rs](../src/desk.rs).
+     in-memory meta default `desc` in [src/desk.rs](https://github.com/Mohit-Panaliya/rweb/blob/main/src/desk.rs).
 5. Rebuilt both editions + `rweb-web`, ran the full harness, and committed
    `a79e2d3` (96 files, includes rebuilt `web/dist`).
 
@@ -116,7 +116,7 @@ Desk URLs: `/admin` (list), `/admin/doctypes`, `/admin/doctypes/new`,
 
 Vendored Desk (reference only): `/desk` + `/app`, source pinned at `desk/`
 (frappe/frappe `ac52f93`), bundles in `desk/sites/assets/frappe/dist`,
-templated `desk.html` in [src/desk.rs](../src/desk.rs).
+templated `desk.html` in [src/desk.rs](https://github.com/Mohit-Panaliya/rweb/blob/main/src/desk.rs).
 
 Build variants (same source, different features; `default = ["full"]`):
 
@@ -145,7 +145,7 @@ web             cargo build -p rweb-web --profile tiny   # static host, no DB
 - Login: `POST /api/auth/login` `{email, password}` → `{token, csrf_token, pid,
   name, is_verified}`; `sid` + `csrf_token` cookies are set too. Mutations on
   session cookies need `X-Frappe-CSRF-Token` (checked in
-  [src/authz.rs](../src/authz.rs)); `Authorization: Bearer <token>` is
+  [src/authz.rs](https://github.com/Mohit-Panaliya/rweb/blob/main/src/authz.rs)); `Authorization: Bearer <token>` is
   accepted without it.
 - REST v2 lives at `/api/v2/document/...`; the Desk's `db.js` appends `/`, so
   trailing-slash variants are registered in `Hooks::after_routes` via
@@ -157,7 +157,7 @@ web             cargo build -p rweb-web --profile tiny   # static host, no DB
 
 ## 7. How to run and verify (copy-paste)
 
-Step-by-step install and first-run walkthrough: [GETTING-STARTED.md](GETTING-STARTED.md).
+Step-by-step install and first-run walkthrough: [getting-started.md](getting-started.md).
 
 ```bash
 # build UI, then binary (binary embeds web/dist)
@@ -183,7 +183,7 @@ bash scripts/memory.sh; bash scripts/bench.sh
 ```
 
 Variant binaries are produced by `cargo xtask build-lite` / `build-web`
-([xtask/src/main.rs](../xtask/src/main.rs)) or by copying cargo outputs into
+([xtask/src/main.rs](https://github.com/Mohit-Panaliya/rweb/blob/main/xtask/src/main.rs)) or by copying cargo outputs into
 `target/variants/`.
 
 ## 8. Next steps (ordered, mirrors ROADMAP "Next up")
@@ -191,7 +191,7 @@ Variant binaries are produced by `cargo xtask build-lite` / `build-web`
 1. Fix scaffold `cargo test` (DB isolation + snapshot refresh) so the unit
    suite is green alongside the shell harnesses.
 2. Desk gaps: Users page, single-DocType detail page (only two surfaces still
-   flagged in [FRAPPE-COMPAT.md](FRAPPE-COMPAT.md)).
+   flagged in [frappe-compat.md](frappe-compat.md)).
 3. #22 fast build profile **landed**: `.cargo/config.toml` links with
    `rust-lld`, `profile.dev` uses `debug = 1` and no dep debug info. Remaining
    build work is measurement: #24 sccache + baselines.
@@ -202,7 +202,7 @@ Variant binaries are produced by `cargo xtask build-lite` / `build-web`
    Loco shell. Run the full harness after each split.
 6. #47 QuickJS `frappe.db.*` / `frappe.model.*` shims + server-side queries
    (remainder of #28).
-7. #29 docs/Docker/release — quickstart landed ([GETTING-STARTED.md](GETTING-STARTED.md));
+7. #29 docs/Docker/release — quickstart landed ([getting-started.md](getting-started.md));
    remaining: Docker image, release notes, compat-matrix refresh, signed
    binaries + checksums.
 8. Parked: #57 vendored-Desk cutover; #55 further `/desk` stubs. Resume only

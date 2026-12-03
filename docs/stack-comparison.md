@@ -25,7 +25,7 @@ Node rows are hello-world servers with no database. That is the point: a
 Frappe-equivalent rweb costs about the same as an Express hello world, because
 the database, cache and queue are inside the same process.
 
-Reproduce ours with [`scripts/measure.sh`](../scripts/measure.sh); Node numbers
+Reproduce ours with [`scripts/measure.sh`](https://github.com/Mohit-Panaliya/rweb/blob/main/scripts/measure.sh); Node numbers
 come from a plain `node server.js` in `bench/node` (not shipped).
 
 ## What a Frappe bench adds on top
